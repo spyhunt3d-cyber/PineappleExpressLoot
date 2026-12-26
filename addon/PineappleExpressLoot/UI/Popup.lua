@@ -371,7 +371,7 @@ function Popup:Refresh()
   local qc = qcolor(item.quality)
   S.setColor(f.iconBorder, qc)
   f.icon:SetTexture(item.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
-  f.name:SetText(item.name or "Loading item...")
+  f.name:SetText(((inc.count or 1) > 1 and (inc.count .. "x ") or "") .. (item.name or "Loading item..."))
   f.name:SetTextColor(qc[1], qc[2], qc[3])
   local slot = item.equipLoc and item.equipLoc ~= "" and _G[item.equipLoc] or nil
   local armor = item.itemType == "Armor" and (item.subType or "Armor") or item.itemType
@@ -492,12 +492,8 @@ function Popup:RefreshList()
       end
     end
   end
-  -- leader: best valid roll in the first stage with one
-  local leader
-  for _, stage in ipairs(ranking) do
-    for _, e in ipairs(stage.entries) do if e.roll and e.valid then leader = e.name break end end
-    if leader then break end
-  end
+  -- leaders: the best valid rolls, first stage first, one per copy
+  local _, leaders = Roll:InLine(view, ranking)
 
   local y = f.headY + 16
   local shown, hidden = 0, 0
@@ -531,7 +527,7 @@ function Popup:RefreshList()
         row:SetHeight(ROW_H)
         row.under:Hide() row.count:SetText("")
         row.player:SetPoint("LEFT", COLS.player - 1, 0)
-        local lead, mine = e.name == leader, U.samePlayer(e.name, me or "")
+        local lead, mine = leaders[e.name] or false, U.samePlayer(e.name, me or "")
         S.setColor(row.bg, lead and C.goldBg or (mine and { 0.07, 0.10, 0.08, 1 }) or { 0, 0, 0, 0 })
         S.setColor(row.mark, lead and C.gold or { 0, 0, 0, 0 })
         row.num:SetText(line.n)

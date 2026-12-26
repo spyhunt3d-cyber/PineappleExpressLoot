@@ -142,9 +142,9 @@ end
 
 -- Big text in the middle of the screen when a roll starts and the master looter
 -- can't post a real raid warning.
-function M.startWarning(itemId, seconds)
+function M.startWarning(itemId, seconds, count)
   if not itemId or not M.get("startWarning") then return end
-  M.bigText("Roll for " .. linkOf(itemId) .. (seconds and (": " .. seconds .. " seconds") or ""))
+  M.bigText("Roll for " .. ((count or 1) > 1 and (count .. "x ") or "") .. linkOf(itemId) .. (seconds and (": " .. seconds .. " seconds") or ""))
 end
 
 -- An item I can't use: no window, and I pass so nobody waits for me. Never for

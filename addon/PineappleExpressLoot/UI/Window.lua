@@ -4096,6 +4096,51 @@ B["trades/Mismatches"] = function(p)
   end
 end
 
+-- "Copies  - 2 +": how many of the item this roll hands out. w:Update(session, can).
+local function copiesControl(parent)
+  local Roll = PEL.Roll
+  local w = CreateFrame("Frame", nil, parent)
+  w:SetSize(150, 20)
+  local plus = button(w, "+", 20, 20, function() local s = Roll.session if s then Roll:SetCount((s.count or 1) + 1) end end)
+  plus:SetPoint("RIGHT", 0, 0)
+  local n = label(w, 12, C.text, "CENTER")
+  n:SetPoint("RIGHT", plus, "LEFT", -2, 0) n:SetWidth(18)
+  local minus = button(w, "-", 20, 20, function() local s = Roll.session if s then Roll:SetCount((s.count or 1) - 1) end end)
+  minus:SetPoint("RIGHT", n, "LEFT", -2, 0)
+  local l = label(w, 10, C.muted, "RIGHT")
+  l:SetPoint("RIGHT", minus, "LEFT", -6, 0)
+  l:SetText("COPIES")
+  for _, b in ipairs({ plus, minus }) do
+    b:HookScript("OnEnter", function(self)
+      if not GameTooltip then return end
+      GameTooltip:SetOwner(self, "ANCHOR_TOP")
+      GameTooltip:SetText("Copies in this roll")
+      GameTooltip:AddLine("Two dropped? Set 2: one roll, and the top 2 players win one each. Award goes to the next player after each copy.", 0.7, 0.7, 0.7, true)
+      GameTooltip:Show()
+    end)
+    b:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+  end
+  function w:Update(s, can)
+    local c, on = s and s.count or 1, s and can and not s.awarded and not s.direct
+    n:SetText(c)
+    n:SetTextColor(unpack(c > 1 and C.gold or C.text))
+    if on and c < Roll.MAX_COPIES then plus:Enable() else plus:Disable() end
+    if on and c > #(s.winners or {}) + 1 then minus:Enable() else minus:Disable() end
+  end
+  return w
+end
+-- "WINNER", or "WINNER, COPY 2 OF 3"
+local function winnerCaption(s)
+  if not s or (s.count or 1) < 2 then return "WINNER" end
+  return "WINNER, COPY " .. math.min(s.count, #(s.winners or {}) + (s.awarded and 0 or 1)) .. " OF " .. s.count
+end
+-- "Awarded to Ann, Bob"
+local function winnerNames(s)
+  local t = {}
+  for _, w in ipairs(s.winners or {}) do t[#t + 1] = w.name end
+  return #t > 0 and table.concat(t, ", ") or s.awarded or ""
+end
+
 B["roll/Roll order"] = function(p)
   local Roll = PEL.Roll
   local QC = { [0] = { 0.62, 0.62, 0.62 }, [1] = { 1, 1, 1 }, [2] = { 0.12, 1, 0 }, [3] = { 0, 0.44, 0.87 }, [4] = { 0.718, 0.424, 0.941 }, [5] = { 1, 0.5, 0 } }
@@ -4147,6 +4192,8 @@ B["roll/Roll order"] = function(p)
   local selLabel = label(right, 11, C.muted)
   selLabel:SetPoint("TOPLEFT", 14, -12)
   selLabel:SetText("WINNER")
+  local copies = copiesControl(right)
+  copies:SetPoint("TOPRIGHT", -14, -8)
   local selName = label(right, 18, C.text)
   selName:SetPoint("TOPLEFT", 14, -28)
   selName:SetWidth(IN)
@@ -4160,7 +4207,7 @@ B["roll/Roll order"] = function(p)
   noteText:SetWidth(IN)
   noteText:SetWordWrap(true)
   noteText:SetJustifyV("TOP")
-  local award = button(right, "Award", IN, 36, function() Roll:Award() end, true)
+  local award = button(right, "Award", IN, 36, function() Roll.pressAward() end, true)
   award:SetPoint("TOPLEFT", 14, -84)
   local third = math.floor((IN - 12) / 3)
   local kinds = {}
@@ -4228,6 +4275,7 @@ B["roll/Roll order"] = function(p)
       list:Set({ { hex(C.muted) .. "Nothing here. Keep it mellow.|r" } })
       data = {}
       selName:SetText(hex(C.muted) .. "Nobody|r")
+      selLabel:SetText("WINNER") copies:Update(nil) cancelB:SetText("Cancel")
       note:Hide()
       award:SetText("Award")
       closeB:Show() cancelB:Show()
@@ -4242,7 +4290,7 @@ B["roll/Roll order"] = function(p)
     tipHit.ref = s.item.link or s.item.id
     setColor(iconEdge, qc)
     icon:SetTexture(item.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
-    head:SetText(item.name or ("Item " .. s.item.id))
+    head:SetText(((s.count or 1) > 1 and (s.count .. "x ") or "") .. (item.name or ("Item " .. s.item.id)))
     head:SetTextColor(qc[1], qc[2], qc[3])
     local slot = item.equipLoc and item.equipLoc ~= "" and _G[item.equipLoc] or nil
     local armor = (item.category == "weapon" and "Weapon") or (item.category == "trinket" and "Trinket") or "Armor"
@@ -4263,13 +4311,25 @@ B["roll/Roll order"] = function(p)
     for _ in pairs(s.present or {}) do total = total + 1 end
     total = math.max(total, answered)
     responded:SetText(total > 0 and (answered .. " of " .. total .. " responded") or (answered .. " responded \194\183 " .. rolled .. " rolled"))
-    if s.awarded then status:Set("Awarded to " .. s.awarded, "green")
+    local won = s.winners or {}
+    if s.awarded then status:Set("Awarded to " .. winnerNames(s), "green")
+    elseif #won > 0 then status:Set(#won .. " of " .. s.count .. " awarded", "gold")
     elseif s.closed then status:Set("Closed", "gray")
     else status:Set("Rolling \194\183 " .. (timeLeft(s) or ""), "gold") end
 
     local ranking = Roll:Ranking() or {}
     local winner, def = Roll:Winner()
+    local _, inLine = Roll:InLine(s, ranking)
     local rows, d = {}, {}
+    if #won > 0 then
+      rows[1], d[1] = { "Awarded", stage = true }, {}
+      for _, w in ipairs(won) do
+        local pl = PEL.state.players[w.name]
+        rows[#rows + 1] = { classColor(pl and pl.class) .. w.name .. "|r", w.min and (w.min .. "\226\128\147" .. w.max) or "-", w.roll and tostring(w.roll) or "-",
+                            hex(C.green) .. (w.kind == "DE" and "Disenchant" or "Won") .. "|r" }
+        d[#d + 1] = {}
+      end
+    end
     for si, stage in ipairs(ranking) do
       rows[#rows + 1] = { si .. " \194\183 " .. stage.label, stage = true, stageRight = (si == (function() for k, st in ipairs(ranking) do for _, en in ipairs(st.entries) do if en.name == winner then return k end end end end)()) and winner and "winner so far" or nil }
       d[#d + 1] = {}
@@ -4283,7 +4343,7 @@ B["roll/Roll order"] = function(p)
         elseif e.roll then check = hex(C.red) .. (e.why or "Invalid") .. "|r" end
         local rng = e.min .. "\226\128\147" .. e.max
         if e.max ~= 100 or e.min ~= 1 then rng = hex(C.gold) .. rng .. "|r" end
-        rows[#rows + 1] = { sug and { text = classColor(pl and pl.class) .. e.name .. "|r" .. wk, tag = sug } or (classColor(pl and pl.class) .. e.name .. "|r" .. wk), rng, rollText, check, selected = (e.name == winner) }
+        rows[#rows + 1] = { sug and { text = classColor(pl and pl.class) .. e.name .. "|r" .. wk, tag = sug } or (classColor(pl and pl.class) .. e.name .. "|r" .. wk), rng, rollText, check, selected = (e.name == winner or inLine[e.name] or false) }
         d[#d + 1] = { name = e.name }
       end
     end
@@ -4301,7 +4361,12 @@ B["roll/Roll order"] = function(p)
     list:Set(rows)
 
     local pl = winner and PEL.state.players[winner]
-    selName:SetText(winner and (classColor(pl and pl.class) .. winner .. "|r") or hex(C.muted) .. "Nobody yet|r")
+    selName:SetText(winner and (classColor(pl and pl.class) .. winner .. "|r") or hex(C.muted) .. (#won > 0 and "Nobody else|r" or "Nobody yet|r"))
+    selLabel:SetText(winnerCaption(s))
+    copies:Update(s, can)
+    -- some copies are handed out: this keeps those awards and ends the roll
+    cancelB:SetText(#won > 0 and "Finish" or "Cancel")
+    cancelB.tone = #won == 0 and "danger" or nil
     if Roll:OwnWinPending() then
       noteText:SetText("YOU WON THIS! Press Award to record it. The next roll waits until you do.")
       note:Show() back:SetShown(s.selected and def and s.selected ~= def and true or false)
@@ -6404,7 +6469,7 @@ function UI:BuildRollStrip()
   rres:SetPoint("TOPLEFT", 2, 0) rres:SetWidth(RS_W - 20) rres:SetWordWrap(true)
   local rbox = CreateFrame("Frame", nil, ready)
   rbox:SetHeight(96)
-  local startB = button(rbox, "Start Roll", 250, 30, function() Roll:StartStaged() end, true)
+  local startB = button(rbox, "Start Roll", 190, 30, function() Roll:StartStaged() end, true)
   startB:SetPoint("TOPLEFT", 0, 0)
   local tl = label(rbox, 11, C.muted)
   tl:SetPoint("LEFT", startB, "RIGHT", 14, 0)
@@ -6413,6 +6478,13 @@ function UI:BuildRollStrip()
   for _, n in ipairs({ 10, 15, 20, 30, 45, 60, 90, 120 }) do TIMES[#TIMES + 1] = { value = n, text = n .. " sec" } end
   local timeB = dropdown(rbox, 84, 24, function() return TIMES end, function(v) if Roll.staged then Roll.staged.seconds = v end end)
   timeB:SetPoint("LEFT", tl, "RIGHT", 8, 0)
+  local cl = label(rbox, 11, C.muted)
+  cl:SetPoint("LEFT", timeB, "RIGHT", 12, 0)
+  cl:SetText("Copies")
+  local COPIES = {}
+  for n = 1, Roll.MAX_COPIES do COPIES[n] = { value = n, text = tostring(n) } end
+  local countB = dropdown(rbox, 50, 24, function() return COPIES end, function(v) if Roll.staged then Roll.staged.count = v f:Refresh() end end)
+  countB:SetPoint("LEFT", cl, "RIGHT", 8, 0)
   local rcancel = button(rbox, "Cancel", 84, 24, function() Roll:Unstage() end)
   rcancel:SetPoint("TOPRIGHT", 0, -3)
   rcancel.tone = "danger"
@@ -6473,7 +6545,7 @@ function UI:BuildRollStrip()
   local undo = button(foot, "Undo pick", 54, 18, function() if Roll.session then Roll.session.selected = nil Roll.saveSession() PEL:Fire("ROLL") end end)
   setFont(undo.text, 10, true)
   undo:SetPoint("TOPRIGHT", 0, -4)
-  local award = button(foot, "Award", RS_W - 12 - 4 * 44 - 4, 26, function() Roll:Award() end, true)
+  local award = button(foot, "Award", RS_W - 12 - 4 * 44 - 4, 26, function() Roll.pressAward() end, true)
   award:SetPoint("TOPLEFT", 0, -26)
   local kinds = {}
   for i, k in ipairs({ "MS", "OS", "TM" }) do
@@ -6496,10 +6568,12 @@ function UI:BuildRollStrip()
   local nl = label(foot, 10, C.muted)
   nl:SetPoint("TOPLEFT", 2, -62)
   nl:SetText("NOTE")
-  local reason = inputBox(foot, RS_W - 12 - 40)
+  local reason = inputBox(foot, RS_W - 12 - 40 - 160)
   reason:SetHeight(20)
   reason:SetPoint("TOPLEFT", 40, -57)
   reason:SetScript("OnTextChanged", function(self) if Roll.session then Roll.session.reason = self:GetText() Roll.saveSession() end end)
+  local copies = copiesControl(foot)
+  copies:SetPoint("TOPRIGHT", 0, -57)
   local third = math.floor((RS_W - 12 - 8) / 3)
   local rr = button(foot, "Re-roll", third, 20, function() Roll:Reroll() end)
   rr:SetPoint("TOPLEFT", 0, -82)
@@ -6510,7 +6584,7 @@ function UI:BuildRollStrip()
   cancel.tone = "danger"
   for _, b in ipairs({ undo, rr, stop, cancel }) do setFont(b.text, 11, true) end
 
-  local lastSession
+  local lastSession, lastCopy
   function f:Refresh()
     local s = Roll.session
     local can = Roll.canRun()
@@ -6540,6 +6614,10 @@ function UI:BuildRollStrip()
         giveWho:SetValue(nil) giveWho:SetText("Pick a player")
         giveKind:SetValue("MS")
       end
+      local copiesNow = st.count or 1
+      countB:SetValue(copiesNow)
+      startB:SetText(copiesNow > 1 and ("Start Roll for " .. copiesNow) or "Start Roll")
+      if copiesNow > 1 then iname:SetText(copiesNow .. "x " .. (info.name or ("Item " .. st.item.id))) end
       ready:ClearAllPoints()
       ready:SetPoint("TOPLEFT", 6, -82) ready:SetPoint("TOPRIGHT", -6, -82)
       rbox:ClearAllPoints()
@@ -6565,14 +6643,15 @@ function UI:BuildRollStrip()
     end
     for _, h in ipairs(heads) do h:Show() end
     foot:Show()
-    if lastSession ~= s then lastSession = s reason:SetText(s.reason or "") end
+    local won = s.winners or {}
+    if lastSession ~= s or lastCopy ~= #won then lastSession, lastCopy = s, #won reason:SetText(s.reason or "") end
 
     -- item
     local info = Roll.info(s.item.link or s.item.id)
     item.ref = s.item.link or s.item.id
     ib:SetItem(s.item.id)
     local qc = QUALITY_RGB[info.quality or -1] or C.text
-    iname:SetText(info.name or ("Item " .. s.item.id))
+    iname:SetText(((s.count or 1) > 1 and (s.count .. "x ") or "") .. (info.name or ("Item " .. s.item.id)))
     iname:SetTextColor(qc[1], qc[2], qc[3])
     local slot = info.equipLoc and info.equipLoc ~= "" and _G[info.equipLoc] or nil
     local kindName = (info.category == "weapon" and "Weapon") or (info.category == "trinket" and "Trinket") or "Armor"
@@ -6599,6 +6678,7 @@ function UI:BuildRollStrip()
       left = math.max(0, math.ceil(left))
     end
     if s.awarded then status:SetText(hex(C.green) .. "Awarded|r") bar:Hide() barBg:Hide()
+    elseif #won > 0 then status:SetText(hex(C.gold) .. #won .. " of " .. s.count .. " awarded|r") bar:Hide() barBg:Hide()
     elseif s.closed then status:SetText(hex(C.muted) .. "Closed|r") bar:Hide() barBg:Hide()
     else
       status:SetText(string.format("%d:%02d", math.floor(left / 60), left % 60))
@@ -6609,7 +6689,12 @@ function UI:BuildRollStrip()
     -- the roll order
     local ranking = Roll:Ranking() or {}
     local winner, def = Roll:Winner()
+    local _, inLine = Roll:InLine(s, ranking)
     local lines = {}
+    if #won > 0 and not s.direct then
+      lines[1] = { stage = "Awarded", count = #won }
+      for _, w in ipairs(won) do lines[#lines + 1] = { won = w } end
+    end
     for _, stage in ipairs(ranking) do
       if #stage.entries > 0 then
         lines[#lines + 1] = { stage = Roll.stageName(stage.label), count = #stage.entries }
@@ -6621,14 +6706,14 @@ function UI:BuildRollStrip()
       lines[#lines + 1] = { stage = "Not ranked", count = #skipped, muted = true }
       for _, e in ipairs(skipped) do lines[#lines + 1] = { skip = e } end
     end
-    local won, wonBy = setHist(s.item.id), {}
-    for _, w in ipairs(won) do if not (s.awarded and U.samePlayer(w.name, s.awarded)) then wonBy[U.fullKey(w.name)] = true end end
+    local before, wonBy = setHist(s.item.id), {}
+    for _, w in ipairs(before) do wonBy[U.fullKey(w.name)] = true end
     for _, h in ipairs(heads) do h:ClearAllPoints() h:SetPoint("TOPLEFT", h.x, -80) end
     local equipLoc = info.equipLoc
     local y, shown, hidden = 96, 0, 0
     if #lines == 0 then lines[1] = { empty = true } end
     for _, ln in ipairs(lines) do
-      if shown >= RS_MAX then hidden = hidden + ((ln.e or ln.skip) and 1 or 0)
+      if shown >= RS_MAX then hidden = hidden + ((ln.e or ln.skip or ln.won) and 1 or 0)
       else
         shown = shown + 1
         local r = rowAt(shown)
@@ -6646,6 +6731,12 @@ function UI:BuildRollStrip()
           r.name:SetText(hex(C.muted) .. "Waiting for answers and rolls...|r")
         elseif ln.stage then
           r.name:SetText(hex(ln.muted and C.muted or C.gold) .. string.upper(ln.stage) .. "|r")
+        elseif ln.won then
+          local w = ln.won
+          r.name:SetText(classColor((PEL.state.players[w.name] or {}).class) .. w.name .. "|r")
+          r.range:SetText(w.min and (w.min .. "-" .. w.max) or "")
+          r.roll:SetText(w.roll and tostring(w.roll) or "")
+          r.check:SetText(hex(C.green) .. (w.kind == "DE" and "Disenchant" or "Won") .. "|r")
         elseif ln.skip then
           local e = ln.skip
           r.name:SetText(hex(C.muted) .. e.name .. (e.kind and (" " .. e.kind) or "") .. "|r")
@@ -6672,7 +6763,8 @@ function UI:BuildRollStrip()
           elseif e.roll then r.check:SetText(hex(C.red) .. (e.why or "Invalid") .. "|r")
           else r.check:SetText(hex(C.muted) .. "waiting|r") end
           r.pick = can and not s.awarded and e.name or nil
-          if e.name == winner then r.base = C.goldBg setColor(r.mark, C.gold) end
+          if e.name == winner then r.base = C.goldBg setColor(r.mark, C.gold)
+          elseif inLine[e.name] then r.base = { C.goldBg[1], C.goldBg[2], C.goldBg[3], 0.5 } setColor(r.mark, C.gold) end
         end
         setColor(r.bg, r.base)
         r:Show()
@@ -6718,7 +6810,12 @@ function UI:BuildRollStrip()
     foot:ClearAllPoints()
     foot:SetPoint("TOPLEFT", 6, -(y + 6)) foot:SetPoint("TOPRIGHT", -6, -(y + 6))
     local pl = winner and PEL.state.players[winner]
-    wname:SetText(winner and (classColor(pl and pl.class) .. winner .. "|r") or (hex(C.muted) .. "Nobody yet|r"))
+    wname:SetText(winner and (classColor(pl and pl.class) .. winner .. "|r") or (hex(C.muted) .. (#won > 0 and "Nobody else|r" or "Nobody yet|r")))
+    wl:SetText(winnerCaption(s))
+    copies:Update(s, can)
+    -- some copies are handed out: this keeps those awards and ends the roll
+    cancel:SetText(#won > 0 and "Finish" or "Cancel")
+    cancel.tone = #won == 0 and "danger" or nil
     if s.selected and def and s.selected ~= def then
       wnote:SetText("override: " .. def .. " ranks first") undo:Show()
     else

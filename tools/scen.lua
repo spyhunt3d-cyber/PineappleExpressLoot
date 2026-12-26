@@ -173,6 +173,7 @@ if screen:match("^popup") then
     PEL.Roll.incoming.chosen = nil
   end
   if screen == "popup/raider" then UnitName = function(u) local i = u and tonumber(u:match("raid(%d+)")) if i then return grp[i] end return "Seebo" end PEL.Roll.incoming.chosen = nil end
+  if screen == "popup/two" then PEL.Roll.incoming.count = 2 end
   -- passed first, no roll yet: every other choice is still open
   if screen == "popup/passed" then PEL.Roll.incoming.chosen = "PASS" end
   -- BiS button added in Settings > Roll: the popup widens to fit
@@ -225,6 +226,7 @@ elseif sec == "ready" or sec == "rollfull" then
   PEL.state.log = {}
   if sec == "ready" then
     PEL.Roll:Stage(link)
+    if tab == "two" then PEL.Roll.staged.count = 2 end   -- the boss dropped two
     PEL.UI:OpenRoll()
     if tab == "menu" then local st = PEL.UI.rollStrip PEL.UI.openMenu(st, PEL.UI.playerOptions(), nil, function() end) end
   else
@@ -241,6 +243,9 @@ elseif sec == "ready" or sec == "rollfull" then
       s.interest["Form Issues"] = "MS" s.rolls["Form Issues"] = { value = 99, min = 1, max = 100 }
       PEL.Roll:Stop()
     end
+    -- two copies: two / twowon (first handed out)
+    if tab:match("^two") then PEL.Roll:SetCount(2) end
+    if tab == "twowon" then PEL.Trade.Award = function() end PEL.Roll:Stop() PEL.Roll:Award() end
     PEL.UI:OpenRoll()
     if tab == "page" then
       s.interest["Form Issues"] = "MS" s.rolls["Form Issues"] = { value = 99, min = 1, max = 100 }

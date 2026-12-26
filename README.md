@@ -49,6 +49,9 @@ sharing all talk to each other over addon messages.
   chose.
 - A **live roll list** shows everyone's choice and roll, grouped and ordered the way the loot is
   decided, so raiders can see where they stand.
+- **Two or more of the same item**: one roll, and the top players win one each. **Copies** is filled in
+  from the loot window and your bags. Award hands out the first copy, then lines up the next highest
+  roll. **Finish** ends the roll with copies left over.
 - If the **master looter wins**, the Roll window opens with a gold bar asking them to press Award. The
   next roll waits until the win is awarded, cancelled or re-rolled.
 - A roll in progress **survives a `/reload`** by the master looter, for up to 30 minutes.

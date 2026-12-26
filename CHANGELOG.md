@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.34 (December 2026)
+
+- **Two of the same item, one roll:** when a boss drops two (or more), roll once and the top 2 win one each. After the first Award the window stays open with the next highest roll lined up, so you press Award again for the second copy.
+- **Copies** in the Roll window is filled in for you, from the open loot window and the loot in your bags that still has a trade timer. Change it before or during the roll.
+- Everyone who is in line for a copy is marked in gold, and the roll window and raid chat say "2x". Raiders need this version to see "2x" in their roll window; older versions can still roll.
+- **Finish** ends a roll with copies left over. The awards you made stay.
+- **Re-roll** after the first award rolls only for the copies that are left.
+
 ## 1.0.33 (December 2026)
 
 - **The raid week now resets on Tuesday at 14:00 UTC** (9 AM Eastern, 10 AM during daylight saving time). It used to be Monday at 00:00 UTC, which is Sunday evening in the US. Wins, +1s and reserves all follow it, and updating in the middle of a week changes nothing.

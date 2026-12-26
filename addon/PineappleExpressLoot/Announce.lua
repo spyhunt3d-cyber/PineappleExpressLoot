@@ -121,14 +121,17 @@ end
 ----------------------------------------------------------------------
 -- Roll start, countdown and end
 ----------------------------------------------------------------------
-function A.rollStart(link, itemId, seconds, category)
+function A.rollStart(link, itemId, seconds, category, count)
   if not A.pref("announceStart") then return end
   local R, cfg = PEL.Rules, PEL.state and PEL.state.cfg
   -- one "/roll N Label" per button in Settings > Roll, in rank order
   local parts = {}
   for _, b in ipairs(R.buttons(cfg)) do parts[#parts + 1] = "/roll " .. R.rollText(b) .. " " .. b.label end
+  count = count or 1
+  if count > 1 then link = count .. "x " .. link end
   A.say(string.format("Roll for %s: you have %d seconds. Use the popup, or %s.", link, seconds,
     table.concat(parts, ", ")), A.pref("announceStartInRW"))
+  if count > 1 then A.say(count .. " dropped, one roll: the top " .. count .. " players win one each.") end
   if A.pref("announceReserved") then
     local who = A.reservers(itemId)
     if #who > 0 then

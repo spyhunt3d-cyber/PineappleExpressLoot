@@ -272,6 +272,7 @@ function Roll.saveSession()
     interest = interest, rolls = rolls, lockedChoice = locked, worn = worn, present = present,
     startedAt = s.startedAt, seconds = s.seconds, closed = s.closed and true or false,
     selected = s.selected, kind = s.kind, reason = s.reason,
+    count = s.count, winners = s.winners, snap = s.snap,
   }
 end
 
@@ -294,6 +295,7 @@ function Roll.restoreSession()
     seconds = saved.seconds or 30,
     closed = (saved.closed or expired) and true or false,
     selected = saved.selected, kind = saved.kind, reason = saved.reason,
+    count = tonumber(saved.count) or 1, winners = saved.winners or {}, snap = saved.snap,
   }
   if not Roll.session.closed and C_Timer and C_Timer.After then
     local sid = Roll.session.id
@@ -318,6 +320,66 @@ function Roll.group()
   return names
 end
 
+----------------------------------------------------------------------
+-- Several copies of one item in one roll (the boss dropped two): s.count copies,
+-- s.winners = who got one so far. Each award takes that player out of the ranking,
+-- so the next best roll is up for the next copy. s.awarded is set with the last one.
+----------------------------------------------------------------------
+Roll.MAX_COPIES = 9
+local function clampCopies(n, least)
+  return math.max(least or 1, math.min(Roll.MAX_COPIES, math.floor(tonumber(n) or 1)))
+end
+
+-- How many of this item are waiting to be handed out: in the open loot window,
+-- and in my bags with a trade timer and not awarded yet. At least 1.
+function Roll.copiesOf(itemId)
+  local n = 0
+  if GetNumLootItems and GetLootSlotLink then
+    for slot = 1, tonumber(GetNumLootItems()) or 0 do
+      local link = GetLootSlotLink(slot)
+      if link and not U.hidden(link) and Roll.itemId(link) == itemId then n = n + 1 end
+    end
+  end
+  if PEL.Bags and PEL.Bags.split then
+    local ok, open = pcall(PEL.Bags.split)
+    for _, it in ipairs(ok and type(open) == "table" and open or {}) do if it.itemId == itemId then n = n + 1 end end
+  end
+  return clampCopies(n)
+end
+
+-- Copies still to hand out in this roll.
+function Roll:Left(s)
+  s = s or self.session
+  if not s or s.awarded then return 0 end
+  return math.max(0, (s.count or 1) - #(s.winners or {}))
+end
+
+-- Has this player won a copy in this roll? (Not a copy they got to disenchant.)
+function Roll.wonHere(s, name)
+  for _, w in ipairs(s.winners or {}) do if w.name == name and w.kind ~= "DE" then return true end end
+  return false
+end
+
+-- Raiders' popups show "2x". A message of its own: versions before 1.0.34 skip it.
+local function sendCopies(s)
+  local msg = "C;" .. s.id .. ";" .. s.count
+  if not send(msg) then Roll:OnAddon(msg, PEL:Me()) end
+end
+
+-- Change the number of copies while the roll is up. Never below what's handed out
+-- plus one: Finish (Clear) ends a roll with copies left.
+function Roll:SetCount(n)
+  local s = self.session
+  if not s or s.awarded or s.direct or not Roll.canRun() then return false end
+  n = clampCopies(n, #(s.winners or {}) + 1)
+  if n == s.count then return false end
+  s.count = n
+  if not s.closed then sendCopies(s) end
+  Roll.saveSession()
+  PEL:Fire("ROLL")
+  return true
+end
+
 -- An item picked but not rolled yet: the roll window shows it with a Start Roll
 -- button. A roll already going on is left alone; this one waits behind it.
 Roll.staged = nil   -- { item = Roll.info(...), seconds = nil or a number }
@@ -327,7 +389,7 @@ function Roll:Stage(itemOrLink)
   if not item.id then PEL:Print("Could not read that item.") return false end
   Roll.links = Roll.links or {}
   if item.link then Roll.links[item.id] = item.link end
-  self.staged = { item = item }
+  self.staged = { item = item, count = Roll.copiesOf(item.id) }
   if self.session and not self.session.awarded then
     PEL:Print((item.link or item.name or "That item") .. " is next, once this roll is awarded or cancelled.")
   end
@@ -345,7 +407,7 @@ function Roll:StartStaged()
   if not st then return false end
   if self.session and not self.session.closed then PEL:Print("Finish the current roll first.") return false end
   self.staged = nil
-  if self:Start(st.item.link or st.item.id, st.seconds) then return true end
+  if self:Start(st.item.link or st.item.id, st.seconds, st.count) then return true end
   self.staged = st
   return false
 end
@@ -367,7 +429,8 @@ function Roll:GiveStaged(name, kind)
                    startedAt = time(), seconds = 0, closed = true, direct = true, selected = name, kind = kind ~= "DE" and kind or nil }
   local ok, entry, how = self:Award(name, kind == "DE" and "DE" or nil)
   if not ok then self.session = before return false end
-  self.staged = nil
+  -- more copies to hand out: the item stays picked for the next one
+  if (st.count or 1) > 1 then st.count = st.count - 1 else self.staged = nil end
   PEL:Fire("ROLL")
   return true, entry, how
 end
@@ -448,7 +511,7 @@ local function remindOwnWin(s)
   PEL:Fire("OWN_WIN")   -- opens the roll window, where the Award button is
 end
 
-function Roll:Start(itemOrLink, seconds)
+function Roll:Start(itemOrLink, seconds, count)
   if not Roll.canRun() then PEL:Print("Only the master looter or an officer can start a roll.") return false end
   local item = Roll.info(itemOrLink)
   if not item.id then PEL:Print("Could not read that item.") return false end
@@ -467,6 +530,7 @@ function Roll:Start(itemOrLink, seconds)
   self.session = {
     id = (time() % 100000) * 10 + (nextId % 10), item = item, interest = {}, rolls = {}, lockedChoice = {}, worn = {},
     startedAt = time(), startedAtT = GetTime and GetTime() or time(), seconds = seconds, closed = false, selected = nil, present = Roll.group(),
+    count = clampCopies(count or Roll.copiesOf(item.id)), winners = {},
   }
   local s = self.session
   local startMsg = table.concat({ "S", s.id, item.id, seconds }, ";")
@@ -474,6 +538,7 @@ function Roll:Start(itemOrLink, seconds)
     -- not in a group: loop back so a solo test shows the popup
     Roll:OnAddon(startMsg, PEL:Me())
   end
+  if s.count > 1 then sendCopies(s) end
   sendWinners(s.id, item.id)
   -- no raid warning from me (no lead or assist): everyone's addon shows one instead
   if PEL.Announce.pref("announceStartInRW") and PEL.Announce.channel("group", true) ~= "RAID_WARNING" then
@@ -482,7 +547,7 @@ function Roll:Start(itemOrLink, seconds)
   end
   local label = item.link or ("item " .. item.id)
   local sid0 = s.id
-  PEL.Announce.rollStart(label, item.id, seconds, item.category)
+  PEL.Announce.rollStart(label, item.id, seconds, item.category, s.count)
   PEL.Announce.countdown(seconds, function() return Roll.session and Roll.session.id == sid0 and not Roll.session.closed end)
   if C_Timer and C_Timer.After then
     local sid = s.id
@@ -555,9 +620,9 @@ end
 function Roll:Reroll()
   local s = self.session
   if not s then return end
-  local item = s.item
+  local item, left = s.item, self:Left(s)
   self:Clear()
-  self:Start(item.link or item.id)
+  self:Start(item.link or item.id, nil, left > 0 and left or nil)
 end
 
 function Roll:SetKind(kind)
@@ -641,8 +706,9 @@ function Roll:Eligible(s)
     local kind = interestOf(s, name)
     -- everyone who wants it is ranked, on the roster or not (Rules.evaluate treats
     -- a newcomer as a Dabber; winning adds them to the roster)
-    -- a player whose class can't use the item is not ranked (see Skipped)
-    if kind and kind ~= "PASS" and playerCanUse(s, name) then
+    -- a player whose class can't use the item is not ranked (see Skipped), and
+    -- neither is someone who already won a copy in this roll
+    if kind and kind ~= "PASS" and playerCanUse(s, name) and not Roll.wonHere(s, name) then
       present[#present + 1] = name
       interest[name] = kind
     end
@@ -670,7 +736,9 @@ function Roll:Skipped(s)
   for name in pairs(s.rolls) do seen[name] = true end
   for name in pairs(seen) do
     local kind = interestOf(s, name)
-    if kind == "PASS" then
+    if Roll.wonHere(s, name) then
+      -- listed with the winners
+    elseif kind == "PASS" then
       out[#out + 1] = { name = name, why = "Passed" }
     elseif kind and not playerCanUse(s, name) then
       out[#out + 1] = { name = name, why = "Can't use", kind = kind, roll = s.rolls[name] and s.rolls[name].value }
@@ -717,6 +785,21 @@ function Roll:Default()
   end
 end
 
+-- Who is in line for the copies that are left, best first: { names }, and the
+-- same as a set. The player you picked comes first.
+function Roll:InLine(s, rows)
+  s = s or self.session
+  local out, set = {}, {}
+  if not s then return out, set end
+  local left = s.winners and self:Left(s) or s.count or 1   -- a raider's popup has no winners list
+  local function add(name) if #out < left and not set[name] then out[#out + 1] = name set[name] = true end end
+  if s.selected then add(s.selected) end
+  for _, stage in ipairs(rows or self:Ranking(s) or {}) do
+    for _, e in ipairs(stage.entries) do if e.roll and e.valid then add(e.name) end end
+  end
+  return out, set
+end
+
 function Roll:Select(name)
   if not Roll.canRun() then return end
   local s = self.session
@@ -736,11 +819,12 @@ end
 ----------------------------------------------------------------------
 -- Award: give the item, record it, announce it
 ----------------------------------------------------------------------
-local function findLootSlot(itemId)
+-- gave: slots already handed out in this roll; the game empties them a moment later.
+local function findLootSlot(itemId, gave)
   if not (GetNumLootItems and GetLootSlotLink) then return nil end
   for slot = 1, GetNumLootItems() do
     local link = GetLootSlotLink(slot)
-    if link and Roll.itemId(link) == itemId then return slot end
+    if link and Roll.itemId(link) == itemId and not (gave and gave[slot]) then return slot end
   end
 end
 
@@ -848,7 +932,7 @@ function Roll:Award(name, asDE)
     return false
   end
   local s = self.session
-  if not s then PEL:Print("No roll to award.") return false end
+  if not s or s.awarded then PEL:Print("No roll to award.") return false end
   asDE = asDE == "DE"
   name = name or self:Winner()
   if not name then PEL:Print("Pick a winner first.") return false end
@@ -878,7 +962,7 @@ function Roll:Award(name, asDE)
 
   -- hand it over: master loot if the loot window has it, otherwise self (already in ML bags) or a trade
   local how
-  local slot = findLootSlot(s.item.id)
+  local slot = findLootSlot(s.item.id, s.gave)
   local idx = slot and candidateIndex(slot, name)
   if slot and idx and GiveMasterLoot then
     if InCombatLockdown and InCombatLockdown() then
@@ -891,6 +975,8 @@ function Roll:Award(name, asDE)
       return false
     end
     how = "master loot"
+    s.gave = s.gave or {}
+    s.gave[slot] = true
   elseif U.samePlayer(name, UnitName and UnitName("player") or "") then
     how = "self"
   elseif PEL.Trade then
@@ -902,8 +988,15 @@ function Roll:Award(name, asDE)
   if s.direct then note = "given without a roll" end
   if s.reason and s.reason ~= "" then note = (note and (note .. ". ") or "") .. s.reason end
   local rollInfo = s.rolls[name]
+  -- every copy's history shows the whole roll, as it was at the first award
+  s.snap = s.snap or Roll.snapshot(s, rows)
+  local rollsCopy = {}
+  for i, r in ipairs(s.snap) do
+    rollsCopy[i] = {}
+    for k, v in pairs(r) do rollsCopy[i][k] = v end
+  end
   local extra = {
-    rolls = Roll.snapshot(s, rows),
+    rolls = U.array(rollsCopy),
     given = (how == "master loot" or how == "self") and how or nil,
     waiting = (how == "trade") or nil,
   }
@@ -922,6 +1015,21 @@ function Roll:Award(name, asDE)
     Roll.toast(s.item.id, s.id)
   end
   s.closed = true
+  local row
+  for _, st in ipairs(rows or {}) do for _, e in ipairs(st.entries) do if e.name == name then row = e end end end
+  s.winners = s.winners or {}
+  s.winners[#s.winners + 1] = { name = name, kind = kind, roll = rollInfo and rollInfo.value, min = row and row.min, max = row and row.max }
+  s.lastAwardAt = GetTime and GetTime() or time()
+  if #s.winners < (s.count or 1) then
+    -- copies left: the next best roll is up, with nothing carried over from this one
+    s.selected, s.kind, s.reason = nil, nil, nil
+    local nextUp = self:Winner()
+    PEL:Print(string.format("%d of %d handed out. %s", #s.winners, s.count,
+      nextUp and ("Next: " .. nextUp .. ".") or "Nobody else rolled for it: disenchant it, re-roll it or press Finish."))
+    Roll.saveSession()
+    PEL:Fire("ROLL")
+    return true, entry, how
+  end
   s.awarded = name
   Roll.saveSession()
   PEL:Fire("ROLL")
@@ -932,6 +1040,14 @@ function Roll:Award(name, asDE)
     end)
   end
   return true, entry, how
+end
+
+-- The Award button and key. With several copies a double click would hand out two,
+-- so a second press right after an award does nothing.
+function Roll.pressAward(name)
+  local s = Roll.session
+  if s and s.lastAwardAt and not s.awarded and (GetTime and GetTime() or time()) - s.lastAwardAt < 1 then return false end
+  return Roll:Award(name)
 end
 
 ----------------------------------------------------------------------
@@ -1066,6 +1182,14 @@ function Roll:OnAddon(text, sender)
                       interest = {}, rolls = {}, lockedChoice = {}, worn = {}, starter = sender }
     if PEL.MyRolls then PEL.MyRolls.onStart(self.incoming) end
     PEL:Fire("ROLL_POPUP")
+  elseif op == "C" then
+    -- several copies in this roll: C;session;count
+    if not Roll.isAuthorizedSender(sender) then return end
+    local inc = self.incoming
+    if inc and tostring(inc.id) == a and tonumber(b) then
+      inc.count = clampCopies(b)
+      PEL:Fire("ROLL_POPUP")
+    end
   elseif op == "D" then
     if not Roll.isAuthorizedSender(sender) then return end
     if PEL.MyRolls then PEL.MyRolls.onDrops(a) end
@@ -1085,7 +1209,7 @@ function Roll:OnAddon(text, sender)
     end
   elseif op == "N" then
     if not Roll.isAuthorizedSender(sender) then return end
-    if PEL.MyRolls and PEL.MyRolls.startWarning then PEL.MyRolls.startWarning(tonumber(b), self.incoming and self.incoming.seconds) end
+    if PEL.MyRolls and PEL.MyRolls.startWarning then PEL.MyRolls.startWarning(tonumber(b), self.incoming and self.incoming.seconds, self.incoming and self.incoming.count) end
   elseif op == "T" then
     -- a trade of loot, reported by whoever made it: T;itemId;to
     if PEL.Trade and PEL.Trade.Reported then PEL.Trade:Reported(sender, a, b) end
@@ -1284,7 +1408,7 @@ function Roll.keyAward()
     PEL:Print("The roll is still going. Press the key again to award it to " .. name .. " now.")
     return false
   end
-  return Roll:Award(name)
+  return Roll.pressAward(name)
 end
 
 function Roll.autoAwardTo()
@@ -1365,5 +1489,8 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
     Roll.hookAltClick()
     pcall(Roll.restoreSession)
   end
-  if event == "LOOT_OPENED" then Roll.hookAltClick() end
+  if event == "LOOT_OPENED" then
+    Roll.hookAltClick()
+    if Roll.session then Roll.session.gave = nil end   -- a new window, new slot numbers
+  end
 end)

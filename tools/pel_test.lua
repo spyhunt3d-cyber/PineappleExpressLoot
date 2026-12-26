@@ -7373,4 +7373,145 @@ do
   realprint("boss names on drops (N16): " .. (pass - pN16) .. " passed, " .. (fail - fN16) .. " failed")
 end
 
+-- N17: several copies of one item in one roll
+do
+  local Rl = PEL.Roll
+  local keep = {}
+  for _, k in ipairs({ "GetNumLootItems", "GetLootSlotLink", "GetMasterLootCandidate", "GiveMasterLoot", "IsInGroup", "IsInRaid", "GetTime", "SendChatMessage", "InCombatLockdown", "C_Timer" }) do keep[k] = _G[k] end
+  local oldState, oldOver, oldSplit = PEL.state, PEL.db.roleOverride, PEL.Bags.split
+  local oldSelf = PEL.IsMasterLooter
+  local before = pass + fail
+  C_Timer = nil InCombatLockdown = nil
+  IsInGroup = function() return false end
+  IsInRaid = IsInGroup
+  local clock = 5000
+  GetTime = function() return clock end
+  PEL.db.roleOverride = "officer"
+  local ID = 7701
+  local L = "|cffa335ee|Hitem:7701::::|h[Twin Blade]|h|r"
+  local slots = { ID, 7702, ID }
+  local gave = {}
+  GetNumLootItems = function() return 3 end
+  GetLootSlotLink = function(i) return slots[i] and ("|cffa335ee|Hitem:" .. slots[i] .. "::::|h[X]|h|r") end
+  local group = { "Dana Dub", "Erik Dub", "Fay Dub", "Gus Dub" }
+  GetMasterLootCandidate = function(_, i) return group[i] end
+  GiveMasterLoot = function(slot, i) gave[#gave + 1] = slot .. ":" .. group[i] end
+  PEL.Bags.split = function() return {}, {} end
+  for _, n in ipairs(group) do PEL.Rules.addPlayer(PEL.state, n, { class = "ROGUE" }) end
+  local function rollAll(vals)
+    local s = Rl.session
+    for n, v in pairs(vals) do
+      s.interest[n] = "MS"
+      s.rolls[n] = { value = v, min = 1, max = 100 }
+    end
+    return s
+  end
+  local n0 = #PEL.state.log
+
+  check("N17 loot window: both copies counted", Rl.copiesOf(ID) == 2, Rl.copiesOf(ID))
+  check("N17 one copy: 1", Rl.copiesOf(7702) == 1 and Rl.copiesOf(1) == 1)
+  PEL.Bags.split = function() return { { itemId = ID, left = 100 } }, {} end
+  check("N17 a copy in my bags counts too", Rl.copiesOf(ID) == 3)
+  PEL.Bags.split = function() return {}, {} end
+
+  Rl:Clear()
+  Rl:Stage(L)
+  check("N17 staged with 2 copies", Rl.staged.count == 2)
+  Rl:StartStaged()
+  local s = rollAll({ ["Dana Dub"] = 40, ["Erik Dub"] = 95, ["Fay Dub"] = 80 })
+  check("N17 roll has 2 copies", s.count == 2 and Rl:Left() == 2)
+  local line = Rl:InLine()
+  check("N17 top two are in line", table.concat(line, ",") == "Erik Dub,Fay Dub", table.concat(line, ","))
+  s.reason = "first only"
+  local ok, e1 = Rl:Award()
+  check("N17 first copy to the top roll", ok and e1.name == "Erik Dub" and gave[1] == "1:Erik Dub", gave[1])
+  check("N17 the roll stays up for the second", Rl.session == s and not s.awarded and s.closed and Rl:Left() == 1)
+  check("N17 next best roll is up", Rl:Winner() == "Fay Dub")
+  check("N17 note and picks don't carry over", s.reason == nil and s.selected == nil and s.kind == nil)
+  check("N17 the winner is out of the ranking and of Not ranked", (function()
+    for _, st in ipairs(Rl:Ranking()) do for _, e in ipairs(st.entries) do if e.name == "Erik Dub" then return false end end end
+    for _, x in ipairs(Rl:Skipped()) do if x.name == "Erik Dub" then return false end end
+    return true end)())
+  clock = clock + 0.3
+  check("N17 a double click hands out one", Rl.pressAward() == false and #PEL.state.log == n0 + 1)
+  -- a /reload between the two awards
+  Rl.saveSession()
+  Rl.session = nil
+  check("N17 reload: restored", Rl.restoreSession() and Rl:Left() == 1 and Rl:Winner() == "Fay Dub")
+  Rl.session.gave = { [1] = true }
+  clock = clock + 5
+  local ok2, e2 = Rl.pressAward()
+  check("N17 second copy from the other loot slot", ok2 and e2.name == "Fay Dub" and gave[2] == "3:Fay Dub", gave[2])
+  check("N17 now it's done", Rl.session.awarded == "Fay Dub" and Rl:Left() == 0 and PEL.db.activeRoll == nil)
+  check("N17 a third award is refused", Rl:Award("Dana Dub") == false and #PEL.state.log == n0 + 2)
+  check("N17 no override note on the second", e2.note == nil, e2.note)
+  check("N17 both show all 3 rolls", #e1.rolls == 3 and #e2.rolls == 3 and e1.rolls ~= e2.rolls and e1.rolls[1] ~= e2.rolls[1])
+  check("N17 two separate wins", e1.uid ~= e2.uid and e1.item == ID and e2.item == ID)
+
+  -- one interested player: the second goes to the disenchanter, or Finish
+  Rl:Clear()
+  Rl:Start(L, 30, 2)
+  s = rollAll({ ["Gus Dub"] = 10 })
+  Rl:Award()
+  check("N17 nobody left to win", Rl:Winner() == nil and Rl:Award() == false)
+  local bs = PEL.Bags.settings()
+  local oldDE = bs.autoDisenchanter
+  bs.autoDisenchanter = "Dana Dub"
+  local okD, eD = Rl:Disenchant()
+  bs.autoDisenchanter = oldDE
+  check("N17 second copy disenchanted", okD and eD.kind == "DE" and s.awarded == "Dana Dub")
+
+  -- a disenchanter who also rolled can still win the next copy
+  Rl:Clear() Rl:Start(L, 30, 2)
+  s = rollAll({ ["Dana Dub"] = 90 })
+  Rl:Award("Dana Dub", "DE")
+  check("N17 getting one to disenchant isn't winning one", Rl:Winner() == "Dana Dub")
+
+  -- changing the number
+  Rl:Clear() Rl:Start(L, 30, 1)
+  s = rollAll({ ["Dana Dub"] = 90, ["Erik Dub"] = 80 })
+  check("N17 set 2", Rl:SetCount(2) and s.count == 2 and Rl.incoming and Rl.incoming.count == 2)
+  check("N17 not below 1, not above 9", (function() Rl:SetCount(0) local a = s.count Rl:SetCount(50) return a == 1 and s.count == 9 end)())
+  Rl:SetCount(3)
+  Rl:Award()
+  Rl:SetCount(1)
+  check("N17 not below what's handed out", s.count == 2 and Rl:Left() == 1)
+  local n1 = #PEL.state.log
+  Rl:Clear()
+  check("N17 Finish keeps the first award", Rl.session == nil and #PEL.state.log == n1 and not PEL.state.log[n1].void)
+
+  -- the re-roll is for the copies that are left
+  Rl:Start(L, 30, 3)
+  rollAll({ ["Dana Dub"] = 90, ["Erik Dub"] = 80 })
+  Rl:Award()
+  Rl:Reroll()
+  check("N17 re-roll: 2 left", Rl.session.count == 2 and #Rl.session.winners == 0 and not Rl.session.closed)
+
+  -- giving without a roll keeps the item picked for the second copy
+  Rl:Clear() Rl:Stage(L)
+  Rl:GiveStaged("Dana Dub", "MS")
+  check("N17 give one, the other stays picked", Rl.staged and Rl.staged.count == 1)
+  Rl:GiveStaged("Erik Dub", "MS")
+  check("N17 give both, done", Rl.staged == nil)
+
+  -- raider side, and one copy behaves as before
+  Rl.session = nil
+  Rl:OnAddon("S;55;7701;30", PEL:Me())
+  check("N17 popup without a count", Rl.incoming.count == nil and #Rl:InLine(Rl:View()) == 0)
+  Rl:OnAddon("C;55;2", PEL:Me())
+  check("N17 popup: 2x", Rl.incoming.count == 2)
+  Rl:OnAddon("C;54;5", PEL:Me())
+  check("N17 another roll's count is ignored", Rl.incoming.count == 2)
+  Rl.incoming = nil
+  Rl:Start("item:7702")
+  s = rollAll({ ["Dana Dub"] = 90, ["Erik Dub"] = 80 })
+  Rl:Award()
+  check("N17 one copy: one award ends it", s.count == 1 and s.awarded == "Dana Dub")
+
+  Rl:Clear() Rl:Unstage() Rl.incoming = nil
+  for k in pairs({ GetNumLootItems = 1, GetLootSlotLink = 1, GetMasterLootCandidate = 1, GiveMasterLoot = 1, IsInGroup = 1, IsInRaid = 1, GetTime = 1, SendChatMessage = 1, InCombatLockdown = 1, C_Timer = 1 }) do _G[k] = keep[k] end
+  PEL.db.roleOverride, PEL.Bags.split = oldOver, oldSplit
+  realprint("several copies in one roll (N17): " .. (pass + fail - before) .. " checks")
+end
+
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")

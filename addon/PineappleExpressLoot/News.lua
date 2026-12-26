@@ -2,6 +2,13 @@
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
 PEL.NEWS = {
+  { version = "1.0.34", date = "December 2026", items = {
+    "|cffffffffTwo of the same item, one roll:|r when a boss drops two (or more), roll once and the top 2 win one each. After the first Award the window stays open with the next highest roll lined up, so you press Award again for the second copy.",
+    "|cffffffffCopies|r in the Roll window is filled in for you, from the open loot window and the loot in your bags that still has a trade timer. Change it before or during the roll.",
+    "Everyone who is in line for a copy is marked in gold, and the roll window and raid chat say \"2x\". Raiders need this version to see \"2x\" in their roll window; older versions can still roll.",
+    "|cffffffffFinish|r ends a roll with copies left over. The awards you made stay.",
+    "|cffffffffRe-roll|r after the first award rolls only for the copies that are left.",
+  } },
   { version = "1.0.33", date = "December 2026", items = {
     "|cffffffffThe raid week now resets on Tuesday at 14:00 UTC|r (9 AM Eastern, 10 AM during daylight saving time). It used to be Monday at 00:00 UTC, which is Sunday evening in the US. Wins, +1s and reserves all follow it, and updating in the middle of a week changes nothing.",
     "|cffffffffOfficers:|r import the next raid's reserves after the reset. Before it, they replace the current week's.",
