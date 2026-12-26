@@ -13,6 +13,10 @@ addon/PineappleExpressLoot/Fonts/Jakarta-*.ttf
 addon/PineappleExpressLoot/Libs/LibDeflate
   LibDeflate by Haoqian He, zlib License, see Libs/LibDeflate/LICENSE.txt.
 
+addon/PineappleExpressLoot/Libs/LibSerialize
+  LibSerialize, Copyright (c) 2020 Ross Nichols, MIT License,
+  see Libs/LibSerialize/LICENSE.txt.
+
 addon/PineappleExpressLoot/Libs/LibStub
   LibStub, public domain.
 

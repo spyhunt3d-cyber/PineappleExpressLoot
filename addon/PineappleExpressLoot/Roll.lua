@@ -730,7 +730,7 @@ end
 function Roll:Skipped(s)
   s = s or self.session
   local out = {}
-  if not s then return out end
+  if not s or s.foreign then return out end
   local seen = {}
   for name in pairs(s.interest) do seen[name] = true end
   for name in pairs(s.rolls) do seen[name] = true end
@@ -749,8 +749,27 @@ function Roll:Skipped(s)
 end
 
 -- Entries per stage with roll values attached, best roll first.
+-- A roll run by another addon (see Gargul.lua): grouped by the button whose range
+-- was rolled, in that raid's order. s.choices = { { id, label, min, max } }.
+local function foreignRanking(s)
+  local rows, by = {}, {}
+  for i, c in ipairs(s.choices) do rows[i] = { label = c.label, entries = {} } by[c.min .. "-" .. c.max] = by[c.min .. "-" .. c.max] or i end
+  local other = { label = "Other rolls", entries = {} }
+  for name, r in pairs(s.rolls) do
+    local i = by[r.min .. "-" .. r.max]
+    table.insert((rows[i] or other).entries, { name = name, min = r.min, max = r.max, roll = r.value, valid = i ~= nil, stage = i or #rows + 1,
+      kind = i and s.choices[i].id or nil, label = i and s.choices[i].label or "?" })
+  end
+  rows[#rows + 1] = other
+  for _, st in ipairs(rows) do
+    table.sort(st.entries, function(a, b) if a.roll ~= b.roll then return a.roll > b.roll end return a.name < b.name end)
+  end
+  return rows, { stages = {} }
+end
+
 function Roll:Ranking(s)
   s = s or self.session
+  if s and s.foreign then return foreignRanking(s) end
   local result = self:Evaluate(s)
   if not result then return nil end
   local rows = {}
@@ -1075,7 +1094,13 @@ function Roll.myRanges(itemId)
            weeks = weeks, reserved = reserved and true or false }
 end
 
-local function rangeFor(kind, r)
+-- The range a choice rolls in this roll, or nil if it isn't on offer.
+local function rangeFor(kind, inc)
+  if inc.foreign then
+    for _, c in ipairs(inc.choices) do if c.id == kind then return { c.min, c.max } end end
+    return nil
+  end
+  local r = Roll.myRanges(inc.itemId)
   if kind == "RES" then return r.res end
   return r.by and r.by[kind]
 end
@@ -1097,8 +1122,10 @@ end
 function Roll.canSwitch(kind, inc)
   inc = inc or Roll.incoming
   if not inc or inc.chosen == kind then return false end
+  -- the other addon counts the /roll itself, so there's no taking it back
+  if inc.foreign and Roll.myRoll(inc) then return false end
   if kind == "PASS" then return true end
-  local range = rangeFor(kind, Roll.myRanges(inc.itemId))
+  local range = rangeFor(kind, inc)
   if not range then return false end
   local done = Roll.myRoll(inc)
   if not done then return true end
@@ -1112,11 +1139,11 @@ function Roll:Choose(kind)
   if not inc or inc.chosen == kind then return end
   if not Roll.canSwitch(kind, inc) then
     local done = Roll.myRoll(inc)
-    if done then PEL:Print("You already rolled " .. done[1] .. "-" .. done[2] .. ". Your first roll counts, so you can only switch to Pass.") end
+    if done then PEL:Print("You already rolled " .. done[1] .. "-" .. done[2] .. ". Your first roll counts" .. (inc.foreign and "." or ", so you can only switch to Pass.")) end
     return
   end
   inc.chosen = kind
-  local range = rangeFor(kind, Roll.myRanges(inc.itemId))
+  local range = rangeFor(kind, inc)
   local needRoll = false
   if range and kind ~= "PASS" then
     if not Roll.myRoll(inc) then
@@ -1124,6 +1151,11 @@ function Roll:Choose(kind)
       needRoll = true
     end
     if not inc.rolledKind then inc.rolledKind = kind end
+  end
+  if inc.foreign then
+    if needRoll and RandomRoll then RandomRoll(range[1], range[2]) end
+    PEL:Fire("ROLL_POPUP")
+    return
   end
   -- send the choice (with what I wear in that slot) before RandomRoll so the ML receives I; before CHAT_MSG_SYSTEM
   local worn = PEL.Gear and PEL.Gear.myWorn and PEL.Gear.myWorn(Roll.info(inc.itemId, true).equipLoc)
@@ -1213,6 +1245,9 @@ function Roll:OnAddon(text, sender)
   elseif op == "T" then
     -- a trade of loot, reported by whoever made it: T;itemId;to
     if PEL.Trade and PEL.Trade.Reported then PEL.Trade:Reported(sender, a, b) end
+  elseif op == "X" then
+    -- that player's addon is announcing its trade with a
+    if PEL.TradeChat then PEL.TradeChat.onHeard(sender, a) end
   elseif op == "I" then
     local function acceptChoice(tbl, who, choice)
       if not tbl then return false end
@@ -1309,7 +1344,7 @@ function Roll:OnSystem(msg)
     local cn = rollName(who, inc)
     if not inc.rolls[cn] then
       inc.rolls[cn] = r
-      lockRoll(inc, cn, r)
+      if not inc.foreign then lockRoll(inc, cn, r) end
       PEL:Fire("ROLL_LIST")
     end
   end
@@ -1369,19 +1404,33 @@ Roll.EQUIP_TO_INV = EQUIP_TO_INV
 ----------------------------------------------------------------------
 local hooked, lootHooked = false, false
 
--- Called for every Alt+Click on an item. Never fails silently.
-function Roll.altClick(link, source)
+-- Is this click on something I'm wearing (the character sheet)? where: the item
+-- location newer clients pass along.
+function Roll.onWornGear(where)
+  if type(where) == "table" and where.IsEquipmentSlot then
+    local ok, worn = pcall(where.IsEquipmentSlot, where)
+    if ok and worn then return true end
+  end
+  local frames = GetMouseFoci and GetMouseFoci() or { GetMouseFocus and GetMouseFocus() or nil }
+  for _, fr in ipairs(type(frames) == "table" and frames or {}) do
+    local ok, name = pcall(function() return fr:GetName() end)
+    if ok and type(name) == "string" and name:find("^Character.+Slot$") then return true end
+  end
+  return false
+end
+
+-- Called for every Alt+Click on an item. It's only for the master looter: for
+-- everyone else (officers too) nothing happens, and nothing is said either,
+-- because other addons use Alt+Click as well.
+function Roll.altClick(link, source, where)
   if not PEL.db then return end
   if not link or not tostring(link):find("item:") then return end
+  if not PEL:IsMasterLooter() or Roll.onWornGear(where) then return end
   -- one click can reach both the shared handler and a loot button hook
   local now = GetTime and GetTime() or 0
   if Roll._lastLink == link and now - (Roll._lastAt or -1) < 0.4 then return end
   Roll._lastLink, Roll._lastAt = link, now
   if PEL.db.settings.prefs.altClickRoll == false then return end
-  if not Roll.canRun() then
-    PEL:Print("Alt+Click: only the master looter or an officer can start a roll. (" .. PEL:RoleText() .. ")")
-    return
-  end
   -- opens the roll window with the item; the roll starts from its Start Roll button
   if Roll:Stage(link) and PEL.UI and PEL.UI.OpenRoll then PEL.UI:OpenRoll() end
 end
@@ -1449,8 +1498,8 @@ end
 
 function Roll.hookAltClick()
   if not hooked and type(HandleModifiedItemClick) == "function" and hooksecurefunc then
-    hooksecurefunc("HandleModifiedItemClick", function(link)
-      if IsAltKeyDown and IsAltKeyDown() and not (IsShiftKeyDown and IsShiftKeyDown()) then Roll.altClick(link, "bag/chat") end
+    hooksecurefunc("HandleModifiedItemClick", function(link, where)
+      if IsAltKeyDown and IsAltKeyDown() and not (IsShiftKeyDown and IsShiftKeyDown()) then Roll.altClick(link, "bag/chat", where) end
     end)
     hooked = true
   end

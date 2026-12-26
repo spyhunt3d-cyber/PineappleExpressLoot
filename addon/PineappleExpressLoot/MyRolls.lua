@@ -11,7 +11,8 @@ local M = {}
 PEL.MyRolls = M
 
 M.DEFAULTS = { rollWindow = true, closeAfterRoll = true, hideUnusable = true, showRolls = true,
-               notifyDrops = true, wantSound = "quest", autoRoll = false, startWarning = true }
+               notifyDrops = true, wantSound = "quest", autoRoll = false, startWarning = true,
+               gargulRolls = true, tradeSay = "ml", tradeSayEnchants = true }
 
 function M.get(key)
   local p = PEL.db and PEL.db.settings and PEL.db.settings.prefs
@@ -125,7 +126,7 @@ local function chooseSoon(inc, kind, say)
     if Roll.incoming ~= inc or inc.chosen or inc.forced then return end   -- forced: you opened it yourself
     if not Roll.canSwitch(kind, inc) then inc.hidden = nil PEL:Fire("ROLL_POPUP") return end
     Roll:Choose(kind)
-    if say then PEL:Print("Auto roll: " .. (kind == "RES" and "Reserve" or kind == "PASS" and "Pass" or Roll.choiceLabel(kind)) .. " on " .. linkOf(inc.itemId) .. ".") end
+    if say then PEL:Print("Auto roll: " .. (kind == "RES" and "Reserve" or kind == "PASS" and "Pass" or (inc.foreign and kind or Roll.choiceLabel(kind))) .. " on " .. linkOf(inc.itemId) .. ".") end
   end
   if C_Timer and C_Timer.After then C_Timer.After(0.5 + math.random() * 1.5, go) else go() end
 end
@@ -151,13 +152,18 @@ end
 -- something I reserved or listed.
 local function checkUsable(inc)
   if inc.chosen or inc.hidden or inc.forced or not M.get("hideUnusable") then return end
-  if M.wants(inc.itemId) or not M.cantUse(inc.itemId) then return end
+  if M.wants(inc.itemId) or (inc.foreign and PEL.Gargul.iReserved(inc.itemId)) or not M.cantUse(inc.itemId) then return end
   inc.hidden = true
   chooseSoon(inc, "PASS")
 end
 
 function M.onStart(inc)
   local want = M.wants(inc.itemId)
+  -- a raid of someone else's: their reserves count, the guild's don't
+  if inc.foreign then
+    local r = M.rule(inc.itemId)
+    want = PEL.Gargul.iReserved(inc.itemId) and "reserved" or (r and r.act ~= "PASS" and "listed") or nil
+  end
   if want then M.play(M.get("wantSound")) end
   local rule = M.get("autoRoll") and M.rule(inc.itemId)
   if rule and rule.act ~= "ASK" and Roll.canSwitch(rule.act, inc)

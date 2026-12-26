@@ -231,6 +231,7 @@ function T:OnInfo(message)
   if isComplete(message) then
     self.completed = true
     self:Finish()
+    PEL:Fire("TRADE_DONE")
   end
 end
 

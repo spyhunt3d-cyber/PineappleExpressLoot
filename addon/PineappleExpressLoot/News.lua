@@ -2,6 +2,12 @@
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
 PEL.NEWS = {
+  { version = "1.0.35", date = "December 2026", items = {
+    "|cffffffffRaids run with Gargul:|r in a pug whose master looter uses Gargul, its rolls open in this addon's window, with that raid's buttons, ranges and note. Click one and it does a normal /roll, which Gargul counts. You also see who reserved the item (once the raid shares its Softres list), who won it tonight, and a \"You won\" toast. None of it touches the guild's awards, +1s or reserves.",
+    "It stays out of the way if you run Gargul yourself. Gargul's multi-item gold auctions and its Gargul Master Loot mode still need Gargul; you get a message if a raid uses them.",
+    "|cffffffffTrades in chat:|r raid or party chat hears who traded what to whom, gold included, and who enchanted what for whom. By default that's every trade while you're master looter, and enchants always. Change it in Settings > General, or tick the box on the trade window for just one trade.",
+    "|cffffffffAlt+Click is for the master looter only.|r For everyone else it does nothing, and it never opens a roll for gear you're wearing.",
+  } },
   { version = "1.0.34", date = "December 2026", items = {
     "|cffffffffTwo of the same item, one roll:|r when a boss drops two (or more), roll once and the top 2 win one each. After the first Award the window stays open with the next highest roll lined up, so you press Award again for the second copy.",
     "|cffffffffCopies|r in the Roll window is filled in for you, from the open loot window and the loot in your bags that still has a trade timer. Change it before or during the roll.",

@@ -16,7 +16,7 @@ _G.date = os.date; _G.time = os.time
 local printed = {}
 local realprint = print
 print = function(...) printed[#printed+1] = table.concat({...}, " ") end
-for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","Version.lua","MyRolls.lua","Drops.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
+for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Libs/LibSerialize/LibSerialize.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","Version.lua","MyRolls.lua","Gargul.lua","TradeChat.lua","Drops.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
   local fn, err = loadfile(base .. f)
   if not fn then realprint("LOAD FAIL", f, err) os.exit(1) end
   local ok, e = pcall(fn)
@@ -1120,6 +1120,13 @@ do
   PEL.Print = function(_, t) printed[#printed + 1] = t end
   Rl.session = nil
   Rl.altClick("|cff|Hitem:5000:0|h[Test Helm]|h|r", "loot")
+  check("alt-click: nothing for anyone but the master looter, and no message", Rl.staged == nil and #printed == 0)
+  local realML = PEL.IsMasterLooter
+  PEL.IsMasterLooter = function() return true end
+  Rl.altClick("|cff|Hitem:5000:0|h[Test Helm]|h|r", "sheet", { IsEquipmentSlot = function() return true end })
+  check("alt-click on worn gear: nothing", Rl.staged == nil)
+  Rl._lastLink = nil
+  Rl.altClick("|cff|Hitem:5000:0|h[Test Helm]|h|r", "loot", { IsEquipmentSlot = function() return false end })
   check("alt-click only gets the item ready", Rl.session == nil and Rl.incoming == nil and Rl.staged and Rl.staged.item.id == 5000)
   check("ready view draws", pcall(function() PEL.UI:OpenRoll() PEL.UI.rollStrip:Refresh() end))
   Rl:StartStaged()
@@ -1152,13 +1159,14 @@ do
   local sid = Rl.session.id
   Rl.altClick("|cff|Hitem:5000:0|h[Test Helm]|h|r", "bag")
   check("double hook fire ignored", Rl.session.id == sid)
-  -- in a group as a plain raider, tell them why
+  -- in a group as a plain raider: other addons use Alt+Click too, so stay out of the way
   IsInGroup = function() return true end
   PEL.db.roleOverride = "raider"
   printed = {}
   GetTime = function() return 2000 end
+  PEL.IsMasterLooter = realML
   Rl.altClick("|cff|Hitem:5001:0|h[Other]|h|r", "bag")
-  check("raider alt-click explains itself", printed[1] and printed[1]:find("only the master looter") ~= nil)
+  check("raider alt-click: nothing, not even a message", #printed == 0 and Rl.staged == nil)
   -- roll panel renders
   PEL.db.roleOverride = "officer"
   local okr, er = pcall(function() PEL.UI:OpenRoll(); PEL.UI:RefreshAll(); Rl:Select("Aa"); PEL.UI:RefreshAll() end)
@@ -7512,6 +7520,275 @@ do
   for k in pairs({ GetNumLootItems = 1, GetLootSlotLink = 1, GetMasterLootCandidate = 1, GiveMasterLoot = 1, IsInGroup = 1, IsInRaid = 1, GetTime = 1, SendChatMessage = 1, InCombatLockdown = 1, C_Timer = 1 }) do _G[k] = keep[k] end
   PEL.db.roleOverride, PEL.Bags.split = oldOver, oldSplit
   realprint("several copies in one roll (N17): " .. (pass + fail - before) .. " checks")
+end
+
+-- N18: raids run with Gargul, and trades announced in chat
+do
+  local before, G, X, Rl, M = pass + fail, PEL.Gargul, PEL.TradeChat, PEL.Roll, PEL.MyRolls
+  local names = { "IsInGroup", "IsInRaid", "GetNumGroupMembers", "GetRaidRosterInfo", "UnitName", "UnitClass", "GetTime", "RandomRoll", "SendChatMessage", "C_Timer", "C_AddOns", "IsAddOnLoaded",
+    "GetTradePlayerItemLink", "GetTradePlayerItemInfo", "GetTradeTargetItemLink", "GetTradeTargetItemInfo", "GetPlayerTradeMoney", "GetTargetTradeMoney", "GetLootMethod", "GetMouseFocus", "GetMouseFoci", "C_ChatInfo", "SendAddonMessage" }
+  local keep, st0, over0, pr0, toast0, rml0 = {}, PEL.state, PEL.db.roleOverride, PEL.Print, Rl.toast, PEL.RealMasterLooter
+  for _, k in ipairs(names) do keep[k] = _G[k] end
+  local printed, toasts, dice, chat, clock = {}, {}, {}, {}, 9000
+  PEL.Print = function(_, t) printed[#printed + 1] = t end
+  Rl.toast = function(id) toasts[#toasts + 1] = id return true end
+  RandomRoll = function(a, b) dice[#dice + 1] = a .. "-" .. b end
+  SendChatMessage = function(t, c) chat[#chat + 1] = c .. ": " .. t end
+  C_ChatInfo, SendAddonMessage = nil, nil
+  C_Timer, C_AddOns, IsAddOnLoaded, GetMouseFoci, GetMouseFocus = nil, nil, nil, nil, nil
+  GetTime = function() return clock end
+  local grouped = true
+  IsInGroup = function(cat) return grouped and cat ~= 2 end
+  IsInRaid = function() return grouped end
+  local roster = { "Form Issues", "Pug Leader", "Some Raider", "Third One" }
+  GetNumGroupMembers = function() return grouped and #roster or 0 end
+  GetRaidRosterInfo = function(i) return roster[i], i == 2 and 2 or 0, 1, 60, "Mage", "MAGE", "", true, false, nil, false end
+  UnitName = function(u) if u == "player" then return "Form Issues" elseif u == "NPC" then return "Kalaena Dawn" end local i = tostring(u):match("^raid(%d+)$") return i and roster[tonumber(i)] end
+  UnitClass = function() return "Warrior", "WARRIOR" end
+  GetLootMethod = function() return "group" end
+  PEL.db.roleOverride = nil
+  Rl.session, Rl.incoming, Rl.staged = nil, nil, nil
+
+  local D, Z = LibStub("LibDeflate"), LibStub("LibSerialize")
+  local function pack(action, content, extra)
+    local t = { a = action, b = content, c = "Pug Leader", v = "8.1.9", m = "8.1.0" }
+    for k, v in pairs(extra or {}) do t[k] = v end
+    return D:EncodeForWoWAddonChannel(D:CompressDeflate(Z:Serialize(t), { level = 5 }))
+  end
+  -- cut up like AceComm does
+  local function wire(text)
+    if #text <= 255 then
+      local b = text:byte(1)
+      return { (b >= 1 and b <= 9) and ("\004" .. text) or text }
+    end
+    local out, i = {}, 1
+    while i <= #text do
+      local part = text:sub(i, i + 253)
+      out[#out + 1] = (i == 1 and "\001" or (i + 254 > #text and "\003" or "\002")) .. part
+      i = i + 254
+    end
+    return out
+  end
+  local function hear(action, content, sender, extra)
+    for _, p in ipairs(wire(pack(action, content, extra))) do G:OnMessage(p, sender or "Pug Leader") end
+  end
+  local start = { item = "item:9001", time = 20, note = "MS > OS", bth = "x", g = 3,
+                  SupportedRolls = { { "MS", 1, 100, 2, false, false }, { "OS", 1, 99, 3, true, false }, { "Pet", 1, 50, 9 } } }
+
+  hear(10, start)
+  local inc = Rl.incoming
+  check("N18 a Gargul roll opens", inc and inc.itemId == 9001 and inc.seconds == 20 and inc.foreign == "Gargul" and inc.note == "MS > OS")
+  check("N18 its own buttons and ranges", #inc.choices == 3 and inc.choices[1].id == "MS" and inc.choices[2].id == "OS" and inc.choices[2].max == 99 and inc.choices[3].id == "G3" and inc.choices[3].label == "Pet")
+  check("N18 popup draws", pcall(function() PEL.Popup:Refresh() end))
+  check("N18 no reserve button there", Rl.canSwitch("RES", inc) == false)
+  local sent, realSend = 0, Rl.send
+  Rl:Choose("OS")
+  check("N18 OS rolls 1-99", dice[1] == "1-99" and #dice == 1, dice[1])
+  Rl:Choose("MS") Rl:Choose("PASS")
+  check("N18 one roll only, no taking it back", #dice == 1 and inc.chosen == "OS")
+  Rl:OnSystem("Some Raider rolls 88 (1-100)")
+  Rl:OnSystem("Third One rolls 95 (1-99)")
+  Rl:OnSystem("Form Issues rolls 12 (1-99)")
+  Rl:OnSystem("Pug Leader rolls 700 (1-1000)")
+  local rows = Rl:Ranking(Rl:View())
+  check("N18 grouped by the raid's order", rows[1].entries[1].name == "Some Raider" and rows[2].entries[1].name == "Third One" and rows[2].entries[2].name == "Form Issues" and rows[4].entries[1].valid == false)
+  check("N18 the best one leads", Rl:InLine(Rl:View())[1] == "Some Raider")
+  check("N18 list draws with rolls", pcall(function() PEL.Popup:RefreshList() end))
+  hear(11, nil, "Some Raider")
+  check("N18 only whoever started it can stop it", Rl.incoming == inc)
+  hear(11, nil)
+  check("N18 stop closes it", Rl.incoming == nil)
+
+  -- who may
+  hear(10, start, "Some Raider", { c = "Some Raider" })
+  check("N18 a plain raider can't open one", Rl.incoming == nil)
+  hear(10, start, nil, { r = "Third One" })
+  check("N18 meant for someone else", Rl.incoming == nil)
+  check("N18 rubbish is ignored", pcall(function()
+    for _, x in ipairs({ "", "\004", "\001", "\002abc", "\003abc", "hello", ("\001"):rep(300), "\005x" }) do G:OnMessage(x, "Pug Leader") end
+    for _, c in ipairs({ false, 5, "x", {}, { item = "item:0" }, { item = "item:9001" }, { item = "item:9001", time = -4 }, { item = "item:9001", time = 1e9 } }) do hear(10, c) end
+  end) and Rl.incoming == nil)
+  hear(10, { item = "item:9001", time = 20, SupportedRolls = { { "|cffff0000Bad|r", 1, 100 }, { "X", 0, 5 }, { "Y", 9, 2 }, "no", { {}, 1, 2 } } })
+  check("N18 odd buttons are cleaned or dropped", #Rl.incoming.choices == 1 and not Rl.incoming.choices[1].label:find("|"))
+  hear(11, nil)
+  hear(10, { item = "item:9001", time = 20 })
+  check("N18 no buttons sent: a plain 1-100", Rl.incoming.choices[1].max == 100)
+  hear(11, nil)
+
+  -- bonus rolls: the list comes once, then only its version
+  hear(10, { item = "item:9001", time = 20, SupportedRolls = start.SupportedRolls, b = { i = "BR", h = 77, R = { ["form issues"] = "30-130", ["third one"] = "1-105" } } })
+  check("N18 my bonus range", Rl.incoming.choices[1].label == "BR" and Rl.incoming.choices[1].min == 30 and Rl.incoming.choices[1].max == 130)
+  hear(11, nil)
+  hear(10, { item = "item:9002", time = 20, SupportedRolls = start.SupportedRolls, b = { i = "BR", h = 77 } })
+  check("N18 remembered for the next item", Rl.incoming.choices[1].max == 130)
+  hear(11, nil)
+  printed = {}
+  hear(10, { item = "item:9002", time = 20, SupportedRolls = start.SupportedRolls, b = { i = "BR", h = 78 } })
+  check("N18 a version we never got: says so", #Rl.incoming.choices == 3 and (printed[1] or ""):find("isn't known") ~= nil)
+  hear(11, nil)
+
+  -- a long message in many pieces, with other people's in between
+  local big = { item = "item:9001", time = 30, SupportedRolls = start.SupportedRolls, b = { i = "BR", h = 5, R = {} } }
+  for i = 1, 120 do big.b.R["raider number" .. i .. " x" .. (i * 7919 % 1000)] = (i * 31 % 90 + 1) .. "-" .. (i * 57 % 400 + 100) end
+  local parts = wire(pack(10, big))
+  check("N18 long message is really in pieces", #parts >= 3, #parts)
+  for i, p in ipairs(parts) do
+    G:OnMessage(p, "Pug Leader")
+    G:OnMessage("\002junk", "Third One")
+    if i < #parts then check("N18 not before the last piece", Rl.incoming == nil) end
+  end
+  check("N18 put back together", Rl.incoming and Rl.incoming.seconds == 30)
+
+  -- awards
+  local logBefore = #PEL.state.log
+  hear(35, { { op = 1, Award = { checksum = "a1", itemLink = "item:9001", awardedTo = "Form Issues", timestamp = time(), Rolls = {} } },
+             { op = 1, Award = { checksum = "a2", itemLink = "item:9001", awardedTo = "Third One", timestamp = time(), Rolls = {} } },
+             { op = 1, Award = { checksum = "a3", itemLink = "item:9002", awardedTo = "Form Issues", timestamp = time() - 90000 } } })
+  check("N18 I won: toast, once, not for old ones", #toasts == 1 and toasts[1] == 9001)
+  check("N18 who won it tonight", table.concat(G.wonBy(9001), ",") == "Form Issues,Third One")
+  hear(35, { { op = 3, checksum = "a2" }, { op = 2, Award = { checksum = "a1", itemLink = "item:9001", awardedTo = "Some Raider", timestamp = time() } } })
+  check("N18 changed and removed awards", table.concat(G.wonBy(9001), ",") == "Some Raider")
+  check("N18 nothing in the guild's log", #PEL.state.log == logBefore)
+
+  -- the raid's soft reserves
+  local b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  local function enc(s)
+    local out = {}
+    for i = 1, #s, 3 do
+      local a, b, c = s:byte(i, i + 2)
+      local n = a * 65536 + (b or 0) * 256 + (c or 0)
+      for k = 3, 0, -1 do
+        local d = math.floor(n / 64 ^ k) % 64
+        out[#out + 1] = ((k == 1 and not b) or (k == 0 and not c)) and "=" or b64:sub(d + 1, d + 1)
+      end
+    end
+    return table.concat(out)
+  end
+  local activeBefore = PEL.Util.jsonEncode(PEL.state.active)
+  hear(3, enc(D:CompressZlib('{"metadata":{"id":"x"},"softreserves":[{"name":"Form Issues","class":"Warrior","items":[{"id":9002,"order":1}]},{"name":"Third One","class":"Mage","items":[{"id":9002},{"id":9002},{"id":9001}]}]}')))
+  check("N18 reserves read", table.concat(G.reservedBy(9002), ",") == "Form Issues,Third One" and G.iReserved(9002) and not G.iReserved(9001))
+  check("N18 guild reserves untouched", PEL.Util.jsonEncode(PEL.state.active) == activeBefore)
+  check("N18 popup draws with reserves", pcall(function() hear(10, start) PEL.Popup:Refresh() end))
+  hear(3, "not a softres string") hear(3, 5)
+  check("N18 a bad list changes nothing", #G.reservedBy(9002) == 2)
+
+  -- a roll of ours is never replaced
+  Rl.incoming = { id = "1", itemId = 5, seconds = 30, startedAt = clock, interest = {}, rolls = {} }
+  hear(10, start)
+  check("N18 our own roll stays up", Rl.incoming.itemId == 5)
+  Rl.incoming = nil
+
+  -- off, or with Gargul running
+  M.set("gargulRolls", false) hear(10, start)
+  check("N18 switched off", Rl.incoming == nil)
+  M.set("gargulRolls", true)
+  C_AddOns = { IsAddOnLoaded = function(n) return n == "Gargul" end }
+  hear(10, start)
+  check("N18 Gargul running: leave it to Gargul", Rl.incoming == nil)
+  C_AddOns = nil
+  printed = {}
+  hear(39, {}) hear(39, {}) hear(20, {}) hear(17, { item = "|Hitem:9001|h", minimumBid = 50 }) hear(99, {})
+  check("N18 modes that need Gargul: said once", #printed == 3 and printed[1]:find("needs the Gargul addon") and printed[3]:find("from 50g"), #printed)
+  hear(10, start)
+  G.forget()
+  check("N18 leaving the group forgets it all", Rl.incoming == nil and #G.reservedBy(9002) == 0 and #G.wonBy(9001) == 0)
+
+  -- trades in chat ---------------------------------------------------------
+  local sword, pot, cloak = "|cffa335ee|Hitem:1:0|h[Sword]|h|r", "|cffffffff|Hitem:2:0|h[Potion]|h|r", "|cff0070dd|Hitem:3:0|h[Cloak]|h|r"
+  local mine, theirs, gold, got = {}, {}, 0, 0
+  GetTradePlayerItemLink = function(i) return mine[i] and mine[i][1] end
+  GetTradePlayerItemInfo = function(i) if mine[i] then return "n", 1, mine[i][2] or 1, 4, mine[i][3] end end
+  GetTradeTargetItemLink = function(i) return theirs[i] and theirs[i][1] end
+  GetTradeTargetItemInfo = function(i) if theirs[i] then return "n", 1, theirs[i][2] or 1, 4, true, theirs[i][3] end end
+  GetPlayerTradeMoney, GetTargetTradeMoney = function() return gold end, function() return got end
+  local ml = false
+  PEL.RealMasterLooter = function() return ml end
+  local function trade(how)
+    chat = {}
+    X.onEvent("TRADE_SHOW")
+    if how then how() end
+    X.onEvent("TRADE_PLAYER_ITEM_CHANGED")
+    X.onEvent("TRADE_ACCEPT_UPDATE", 1, 1)
+    -- the window empties before the game says it's done
+    local a, b, c, d = mine, theirs, gold, got
+    mine, theirs, gold, got = {}, {}, 0, 0
+    X.onEvent("TRADE_ACCEPT_UPDATE", 0, 0)
+    X.onEvent("TRADE_TARGET_ITEM_CHANGED")
+    PEL:Fire("TRADE_DONE") PEL:Fire("TRADE_DONE")
+    mine, theirs, gold, got = a, b, c, d
+  end
+  mine, theirs, gold, got = { { sword }, { pot, 5 } }, {}, 0, 52000
+  trade()
+  check("N18 raider, plain trade: quiet by default", #chat == 0, chat[1])
+  ml = true trade()
+  check("N18 master looter: both sides, once", #chat == 2 and chat[1] == "RAID: Form Issues traded " .. sword .. " and 5x " .. pot .. " to Kalaena Dawn." and chat[2] == "RAID: Kalaena Dawn traded 5g 20s to Form Issues.", table.concat(chat, " / "))
+  ml = false
+  M.set("tradeSay", "always") trade()
+  check("N18 every trade", #chat == 2)
+  M.set("tradeSay", "ml")
+  mine, theirs, gold, got = {}, { [7] = { cloak, 1, "Greater Resistance" } }, 0, 10000
+  trade()
+  check("N18 I enchanted something: said by anyone", chat[2] == "RAID: Form Issues enchanted " .. cloak .. " for Kalaena Dawn: Greater Resistance.", table.concat(chat, " / "))
+  mine, theirs, gold, got = { [7] = { cloak, 1, "Fire Resistance" } }, {}, 0, 0
+  trade()
+  check("N18 they enchanted mine", chat[1] == "RAID: Kalaena Dawn enchanted " .. cloak .. " for Form Issues: Fire Resistance." and #chat == 1, chat[1])
+  M.set("tradeSayEnchants", false) trade()
+  check("N18 enchants off", #chat == 0)
+  M.set("tradeSayEnchants", true)
+  mine = { [7] = { cloak, 1 } } trade()
+  check("N18 only shown, not enchanted: nothing", #chat == 0)
+  -- the box on the trade window
+  mine, theirs = { { sword } }, {}
+  TradeFrame = CreateFrame("Frame")
+  trade(function() X.tickTo(true) end)
+  check("N18 the tick box is made", X.tick ~= nil)
+  check("N18 ticked for this trade", #chat == 1)
+  trade()
+  check("N18 the next one is by the settings again", #chat == 0)
+  TradeFrame = nil
+  -- a cancelled trade says nothing
+  M.set("tradeSay", "always") chat = {}
+  X.onEvent("TRADE_SHOW") X.onEvent("TRADE_ACCEPT_UPDATE", 1, 0)
+  check("N18 cancelled: nothing", #chat == 0)
+  -- changed after both had agreed: the new deal counts
+  X.onEvent("TRADE_SHOW") X.onEvent("TRADE_ACCEPT_UPDATE", 1, 1) X.onEvent("TRADE_ACCEPT_UPDATE", 0, 0)
+  mine = { { pot } } clock = clock + 10 X.onEvent("TRADE_PLAYER_ITEM_CHANGED") PEL:Fire("TRADE_DONE")
+  check("N18 the final deal, not an earlier one", #chat == 1 and chat[1]:find("Potion") ~= nil, chat[1])
+  -- both run PEL: one of them says it
+  local wait
+  mine = { { sword } }
+  C_Timer = { After = function(_, fn) wait = fn end }
+  local realName = UnitName
+  UnitName = function(u) if u == "NPC" then return "Aaron Aa" end return realName(u) end
+  trade()
+  check("N18 the second player waits", #chat == 0 and wait ~= nil)
+  Rl:OnAddon("X;form issues", "Aaron Aa") wait()
+  check("N18 and stays quiet when the other said it", #chat == 0)
+  clock = clock + 60 trade() wait()
+  check("N18 or says it when nobody did", #chat == 1)
+  UnitName, C_Timer = realName, nil
+  C_AddOns = { IsAddOnLoaded = function(n) return n == "Gargul" end }
+  trade()
+  check("N18 Gargul running: it announces, we don't", #chat == 0)
+  C_AddOns = nil
+  grouped = false trade()
+  check("N18 alone: nothing", #chat == 0)
+  grouped = true
+  -- six long links don't fit in one message
+  mine = {}
+  for i = 1, 6 do mine[i] = { "|cffa335ee|Hitem:1911" .. i .. ":0:0:0:0:0:0:0:60|h[Thunderfury, Blessed Blade of the Windseeker]|h|r" } end
+  trade()
+  local all, long = table.concat(chat), 0
+  for _, l in ipairs(chat) do long = math.max(long, #l) end
+  local n = select(2, all:gsub("|Hitem", ""))
+  check("N18 long trades are split, nothing lost", #chat >= 2 and long <= 255 and n == 6, #chat .. "/" .. long .. "/" .. n)
+  M.set("tradeSay", nil)
+  check("N18 money", X.money(1234567) == "123g 45s 67c" and X.money(100) == "1s")
+
+  for _, k in ipairs(names) do _G[k] = keep[k] end
+  PEL.state, PEL.db.roleOverride, PEL.Print, Rl.toast, PEL.RealMasterLooter = st0, over0, pr0, toast0, rml0
+  Rl.incoming = nil
+  realprint("Gargul raids and trade chat (N18): " .. (pass + fail - before) .. " checks")
 end
 
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")

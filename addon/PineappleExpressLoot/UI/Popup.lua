@@ -239,7 +239,7 @@ local function build()
     if not inc then return end
     local left = inc.seconds - ((GetTime and GetTime() or time()) - inc.startedAt)
     if left <= 0 then
-      if not inc.chosen then Roll:Choose("PASS") end
+      if not inc.chosen and not inc.foreign then Roll:Choose("PASS") end
       Roll.incoming = nil
       self:Hide()
       return
@@ -315,8 +315,9 @@ function Popup.setWidth(w)
   frame.footer:SetWidth(W - PAD * 2)
 end
 
-local function choiceText(e, kind, itemId)
+local function choiceText(e, kind, itemId, foreign)
   local out
+  if foreign then return (e.valid and S.hex(C.green) or S.hex(C.muted)) .. e.label .. "|r" end
   if (e.label and e.label:find("^Reserve")) or kind == "RES" then
     local wk = math.max(PEL.Rules.weeksFor(PEL.state, e.name, itemId), 1)
     out = S.hex(C.gold) .. "Reserve \194\183 " .. wk .. " wk" .. (wk == 1 and "" or "s") .. "|r"
@@ -366,6 +367,7 @@ function Popup:Refresh()
   local f = frame
   local item = Roll.info((Roll.links and Roll.links[inc.itemId]) or inc.itemId)
   f.link = item.link or ("item:" .. inc.itemId)
+  f.title:SetText(inc.foreign and (inc.foreign .. " Roll") or "Loot Roll")
 
   -- item
   local qc = qcolor(item.quality)
@@ -386,7 +388,7 @@ function Popup:Refresh()
 
   -- prio on the header line
   local tiers
-  do
+  if not inc.foreign then
     local ok, it = pcall(PEL.Prio.ItemFor, PEL.Prio, inc.itemId, item.category, {})
     tiers = ok and it and it.prio or nil
   end
@@ -397,6 +399,7 @@ function Popup:Refresh()
     end
   end
   local prioText = #labels > 0 and (S.hex(C.gold) .. "Prio|r  " .. table.concat(labels, ", ") .. ", then all OS") or ""
+  if inc.note then prioText = S.hex(C.gold) .. "Note|r  " .. inc.note end
   f.prio:SetText(wornText .. ((wornText ~= "" and prioText ~= "") and "   " or "") .. prioText)
 
   -- buttons: Reserve shows only when you reserved this item, then MS / OS / TMog / Pass
@@ -411,15 +414,16 @@ function Popup:Refresh()
   -- what to show, left to right: Reserve (if reserved), the buttons from
   -- Settings > Roll in rank order, then Pass. Name on top, range underneath.
   local order = {}
+  if inc.foreign then r.reserved = false end
   if usable and r.reserved then
     f.RES.label = "Reserve"
     f.RES.sub:SetText(range(r.res[1], r.res[2]) .. "  \194\183  " .. r.weeks .. " wk" .. (r.weeks == 1 and "" or "s"))
     order[#order + 1] = f.RES
   end
-  for _, def in ipairs(R.buttons(PEL.state.cfg)) do
+  for _, def in ipairs(inc.choices or R.buttons(PEL.state.cfg)) do
     local b = f.act(def.id, def.label)
     b.label = def.label
-    b.sub:SetText(range(R.rangeOf(def)))
+    if inc.foreign then b.sub:SetText(range(def.min, def.max)) else b.sub:SetText(range(R.rangeOf(def))) end
     order[#order + 1] = b
   end
   f.PASS.label = "Pass"
@@ -449,7 +453,7 @@ function Popup:Refresh()
   -- The main action is gold until you choose: Reserve when you have one,
   -- otherwise MS. Once you pick, that button shows a tick and the rest go
   -- dim except Pass (and, after passing, the choice you rolled with).
-  local main = (r.reserved and usable) and "RES" or "MS"
+  local main = (r.reserved and usable) and "RES" or inc.choices and inc.choices[1].id or "MS"
   for _, b in ipairs(order) do
     local k = b.kind
     local ok = (usable or k == "PASS") and Roll.canSwitch(k, inc)
@@ -532,7 +536,7 @@ function Popup:RefreshList()
         S.setColor(row.mark, lead and C.gold or { 0, 0, 0, 0 })
         row.num:SetText(line.n)
         row.player:SetText(classHex(e.name) .. e.name .. "|r" .. (mine and (S.hex(C.muted) .. "  you|r") or ""))
-        row.choice:SetText(choiceText(e, view.interest[e.name] or "MS", inc.itemId))
+        row.choice:SetText(choiceText(e, view.interest[e.name] or "MS", inc.itemId, inc.foreign))
         if e.roll then
           local vc = (lead and S.hex(C.gold)) or (e.valid and S.hex(C.text)) or S.hex(C.red)
           row.roll:SetText(vc .. e.roll .. "|r")
@@ -568,11 +572,20 @@ function Popup:RefreshList()
   for name, k in pairs(view.interest) do
     if k == "PASS" then passed[#passed + 1] = name end
   end
-  local waiting = Roll.notAnswered(Roll.group(), view.interest, view.rolls)
+  local waiting = inc.foreign and {} or Roll.notAnswered(Roll.group(), view.interest, view.rolls)
   table.sort(passed) table.sort(waiting)
   f.listCount:SetText(rolled .. " rolled \194\183 " .. #passed .. " passed \194\183 " .. #waiting .. " not answered")
   local foot = {}
-  foot[#foot + 1] = S.hex(C.gold) .. "Won before:|r " .. (PEL.UI.wonText(PEL.UI.wonList(inc.itemId, inc.won), 3) or "nobody")
+  if inc.foreign then
+    -- another addon's raid: no word on who passed, and the guild's history doesn't count
+    f.listCount:SetText(rolled .. " rolled")
+    foot[1] = "Rolled out by " .. S.hex(C.text) .. U.stripRealm(inc.starter) .. "|r"
+    local res, won = PEL.Gargul.reservedBy(inc.itemId), PEL.Gargul.wonBy(inc.itemId)
+    if #res > 0 then foot[#foot + 1] = S.hex(C.gold) .. "Reserved by:|r " .. S.hex(C.text) .. table.concat(res, ", ") .. "|r" end
+    if #won > 0 then foot[#foot + 1] = "Won tonight: " .. S.hex(C.text) .. table.concat(won, ", ") .. "|r" end
+  else
+    foot[#foot + 1] = S.hex(C.gold) .. "Won before:|r " .. (PEL.UI.wonText(PEL.UI.wonList(inc.itemId, inc.won), 3) or "nobody")
+  end
   if hidden > 0 then foot[#foot + 1] = "+" .. hidden .. " more" end
   if #passed > 0 then foot[#foot + 1] = "Passed: " .. S.hex(C.text) .. table.concat(passed, ", ") .. "|r" end
   -- rolled anyway, but their class can't use it: not ranked

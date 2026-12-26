@@ -19,7 +19,7 @@ RAID_CLASS_COLORS = { DRUID = {r=1,g=0.49,b=0.04}, MAGE={r=.25,g=.78,b=.92}, WAR
 _G.date = os.date; _G.time = os.time
 local realprint = print
 print = function(...) io.stderr:write(table.concat({...}, " "), "\n") end
-for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","MyRolls.lua","Drops.lua","Bags.lua","Sync.lua","Live.lua","Version.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
+for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Libs/LibSerialize/LibSerialize.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","MyRolls.lua","Gargul.lua","TradeChat.lua","Drops.lua","Bags.lua","Sync.lua","Live.lua","Version.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
   local fn, err = loadfile(base .. f)
   if not fn then realprint("LOAD FAIL", f, err) os.exit(1) end
   local ok, e = pcall(fn)
@@ -208,6 +208,17 @@ if screen:match("^popup") then
       I.Tempo = "BIS" Rr.Tempo = { value = 88, min = 1, max = 97 }
       I.Gorn = "BIS" Rr.Gorn = { value = 92, min = 1, max = 97 }
       Rr.Rhea = { value = 64, min = 1, max = 99 } Rr.Siid = { value = 41, min = 1, max = 98 }
+    end
+  end
+  if screen == "popup/gargul" or screen == "popup/gargulnew" then   -- a pug whose master looter runs Gargul
+    local id = PEL.Roll.incoming.itemId
+    PEL.Roll.incoming = nil
+    PEL.Gargul.start({ item = "item:" .. id, time = 30, note = "MS over OS", SupportedRolls = { { "MS", 1, 100, 2 }, { "OS", 1, 99, 3 }, { "TMog", 1, 98, 4 } } }, "Pug Leader")
+    PEL.Gargul.reserves = { [id] = { "Kalaena", "Zoid" } }
+    local inc = PEL.Roll.incoming
+    if screen == "popup/gargul" then
+      inc.rolls = { Kalaena = { value = 88, min = 1, max = 100 }, Seebo = { value = 41, min = 1, max = 100 }, ["Form Issues"] = { value = 97, min = 1, max = 99 }, Rhea = { value = 12, min = 1, max = 99 } }
+      inc.chosen, inc.rolled, inc.rolledKind = "OS", { 1, 99 }, "OS"
     end
   end
   PEL:Fire("ROLL_POPUP")

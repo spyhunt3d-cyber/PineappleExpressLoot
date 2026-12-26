@@ -52,6 +52,10 @@ sharing all talk to each other over addon messages.
 - **Two or more of the same item**: one roll, and the top players win one each. **Copies** is filled in
   from the loot window and your bags. Award hands out the first copy, then lines up the next highest
   roll. **Finish** ends the roll with copies left over.
+- **Raids run with Gargul**: a raider without Gargul gets its rolls in this addon's window, with that
+  raid's buttons and ranges. It only listens, and guild data isn't touched. Off if Gargul is running.
+- **Trades in chat**: who traded what to whom, and who enchanted what. While you're master looter, for
+  every trade, or never (Settings > General), with a tick box on the trade window.
 - If the **master looter wins**, the Roll window opens with a gold bar asking them to press Award. The
   next roll waits until the win is awarded, cancelled or re-rolled.
 - A roll in progress **survives a `/reload`** by the master looter, for up to 30 minutes.

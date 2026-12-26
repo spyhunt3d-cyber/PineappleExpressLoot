@@ -3677,7 +3677,7 @@ local RULE_DEFS = {
         set = function(on) PEL:SetPrioEnabled(on) end },
     },
     buttons = true,
-    prefs = { { key = "altClickRoll", staff = true, label = "Alt+Click opens a roll", desc = "Officers and the master looter: Alt+Click an item, then press Start Roll" } } },
+    prefs = { { key = "altClickRoll", staff = true, label = "Alt+Click opens a roll", desc = "When you're master looter: Alt+Click an item, then press Start Roll" } } },
     auto = { note = "Rules are on the Rules tab. Reserved items are never auto-looted unless a rule names that exact item." },
   trades = { note = "Trades are read from this character. Each raider's addon logs the trades they make." },
   prio = { note = "BiS settings (how far down the lists count, by class or by spec) are on the BiS tab. Officers change them there." },
@@ -4494,6 +4494,18 @@ B["prefs/General"] = function(p)
           local b = button(h, "Manage list...", 120, 24, function() UI:Detach("prefs", "Auto roll") end)
           b:SetPoint("RIGHT", -16, 0)
         end },
+    } },
+    { title = "Raids run with Gargul", rows = {
+      { label = "Show Gargul rolls", desc = "In a pug whose master looter uses Gargul: its rolls open in this addon's window. Off while you run Gargul yourself.", make = mine("gargulRolls") },
+    } },
+    { title = "Trades in chat", rows = {
+      { label = "Announce my trades", desc = "In raid or party chat: who traded what to whom. The trade window has a tick box for just one trade.", make = function(h)
+          local dd = dropdown(h, 190, 22, function() return { { value = "ml", text = "When I'm master looter" }, { value = "always", text = "Every trade" }, { value = "never", text = "Never" } } end,
+            function(v) M.set("tradeSay", v) end)
+          dd:SetPoint("RIGHT", -16, 0)
+          return function() dd:SetValue(M.get("tradeSay")) end
+        end },
+      { label = "Always announce enchants", desc = "Also when you're not master looter: who enchanted what, and for whom", make = mine("tradeSayEnchants") },
     } },
     { title = "Minimap", rows = {
       { label = "Show minimap button", desc = "The round badge on the minimap edge. /pxl minimap does the same.",

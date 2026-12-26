@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.35 (December 2026)
+
+- **Raids run with Gargul:** in a pug whose master looter uses Gargul, its rolls open in this addon's window, with that raid's buttons, ranges and note. Click one and it does a normal /roll, which Gargul counts. You also see who reserved the item (once the raid shares its Softres list), who won it tonight, and a "You won" toast. None of it touches the guild's awards, +1s or reserves.
+- It stays out of the way if you run Gargul yourself. Gargul's multi-item gold auctions and its Gargul Master Loot mode still need Gargul; you get a message if a raid uses them.
+- **Trades in chat:** raid or party chat hears who traded what to whom, gold included, and who enchanted what for whom. By default that's every trade while you're master looter, and enchants always. Change it in Settings > General, or tick the box on the trade window for just one trade.
+- **Alt+Click is for the master looter only.** For everyone else it does nothing, and it never opens a roll for gear you're wearing.
+
 ## 1.0.34 (December 2026)
 
 - **Two of the same item, one roll:** when a boss drops two (or more), roll once and the top 2 win one each. After the first Award the window stays open with the next highest roll lined up, so you press Award again for the second copy.
